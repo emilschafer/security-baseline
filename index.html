@@ -24215,7 +24215,7 @@ function missingReviewScopes(tok) {
 }
 
 async function doReviewLogin() {
-  const APP_BUILD = 'Build 2026-12-17 z24 (review overskriver ikke vurderede kontroller)';
+  const APP_BUILD = 'Build 2026-12-17 z26 (gentaget review opdaterer automatiske vurderinger)';
   console.log('Security Baseline Tracker', APP_BUILD);
   try { logReview('BUILD', 'implemented', APP_BUILD); } catch (e) {}
   try {
@@ -24456,6 +24456,42 @@ async function callAzureFunction(exoToken, teamsToken) {
   }
 }
 
+// Gemmer Secure Score og rapport-fakta med det samme, når et review er færdigt (kræver ikke "Anvend resultater")
+async function _saveReviewMeta(results) {
+  if (APP_CONFIG.demoMode || !reviewCustomerId) return;
+  const items = await getListItems(listIds.assessments);
+  const mine = {}; items.filter(i => i.CustomerId === reviewCustomerId).forEach(i => { mine[i.CheckSpId] = i; });
+  const same = !!(selectedCustomer && selectedCustomer.spId === reviewCustomerId && assessments);
+  const put = async (key, comment) => {
+    const dat = { CustomerId: reviewCustomerId, CheckSpId: key, Status: 'none', Comment: comment, UpdatedBy: currentUser?.email || '' };
+    const ex = mine[key];
+    if (ex) await updateItem(listIds.assessments, ex.spId, dat);
+    else if (comment) { const nr = await createItem(listIds.assessments, dat); mine[key] = { spId: nr && nr.id }; }
+    if (same) assessments[key] = Object.assign(assessments[key] || {}, { status: 'none', comment, spId: (mine[key] || {}).spId });
+  };
+  let n = 0;
+  if (window._currentSecureScore) {
+    let prevSS = null; try { prevSS = JSON.parse((mine['SECURE_SCORE'] || {}).Comment || 'null'); } catch (e) {}
+    const today = new Date().toISOString().slice(0, 10), ss = window._currentSecureScore;
+    const firstSS = (prevSS && (prevSS.first || (prevSS.pct != null ? [prevSS.d || '', prevSS.pct, prevSS.current, prevSS.max] : null))) || [today, ss.pct, ss.current, ss.max];
+    await put('SECURE_SCORE', JSON.stringify({ pct: ss.pct, current: ss.current, max: ss.max, d: today, first: firstSS })); n++;
+  }
+  if (window._tenantFacts) {
+    const Fx = window._tenantFacts; Fx.f = {};
+    for (const [id0, r0] of Object.entries(results || {})) {
+      if (!r0 || r0.pass !== false) continue;
+      let t0 = String(r0.detail || '').replace(/\s*\[[^\]]*\]\s*$/, '').replace(/existingExternalUserSharingOnly/g, 'kun eksisterende gæster').replace(/externalUserAndGuestSharing/g, 'alle inkl. anonyme links').replace(/externalUserSharingOnly/g, 'nye og eksisterende gæster').replace(/\bTrue\b/g, 'Ja').replace(/\bFalse\b/g, 'Nej').replace(/\s+/g, ' ').trim();
+      if (t0.length > 110) t0 = t0.slice(0, 107).replace(/\s\S*$/, '') + '…';
+      if (t0) Fx.f[id0] = t0;
+    }
+    const js = JSON.stringify(Fx), parts = [];
+    for (let i = 0; i < js.length; i += 240) parts.push(js.slice(i, i + 240));
+    const oldN = Object.keys(mine).filter(k => /^TF_\d+$/.test(k)).length;
+    for (let i = 0; i < Math.max(parts.length, oldN); i++) await put('TF_' + i, parts[i] || '');
+    n++;
+  }
+  if (n) { try { showToast('Secure Score og data til rapporten er gemt'); } catch (e) {} }
+}
 async function runAutomatedReview() {
   document.getElementById('review-login-step').style.display = 'none';
   document.getElementById('review-progress-step').style.display = '';
@@ -25591,6 +25627,7 @@ async function runAutomatedReview() {
   }
 
   // Show results and apply to assessments
+  try { await _saveReviewMeta(results); } catch (me) { console.warn('Kunne ikke gemme rapport-data:', me); try { showToast('Kunne ikke gemme data til rapporten: ' + String(me.message || me).slice(0, 120), 'error'); } catch (e2) {} }
   showReviewResults(results);
 }
 
@@ -25628,7 +25665,9 @@ function showReviewResults(results) {
   // Store results temporarily for apply
   window._reviewResults = results;
 
+  window._reviewRefreshAll = false;
   document.getElementById('review-footer').innerHTML = `
+    <label style="font-size:12px;margin-right:auto;display:flex;align-items:center;gap:6px;"><input type="checkbox" id="rv-refresh" onchange="window._reviewRefreshAll=this.checked"> Opdater også kontroller, jeg selv har vurderet (ikke Accepteret/Tilvalg)</label>
     <button class="btn" onclick="closeReview()">Luk uden at gemme</button>
     <button class="btn btn-primary" onclick="applyReviewResults()">✅ Anvend resultater på ${reviewCustomerName}</button>
   `;
@@ -25649,7 +25688,18 @@ async function applyReviewResults() {
       showToast('Kunne ikke logge ind til SharePoint: ' + String(ae.errorMessage || ae.message || ae).slice(0, 150) + '. Tillad popup-vinduer og tryk igen. Der er ikke gemt noget.', 'error');
       return;
     }
-    await _applyReviewResultsInner();
+    // Hent kundens eksisterende vurderinger frisk (reviewet kan være startet fra kundelisten, hvor de ikke er indlæst)
+    const prevA = assessments; let swapped = false;
+    try {
+      const its0 = await getListItems(listIds.assessments);
+      const fresh = {};
+      its0.filter(i => i.CustomerId === reviewCustomerId && i.CheckSpId !== 'LATEST_REPORT').forEach(i => { fresh[i.CheckSpId] = { spId: i.spId, status: i.Status || 'none', comment: i.Comment || '', src: i.Src || '' }; });
+      assessments = fresh; swapped = true;
+      await _applyReviewResultsInner();
+    } finally {
+      if (swapped && !(selectedCustomer && selectedCustomer.spId === reviewCustomerId)) assessments = prevA;
+    }
+    try { if (selectedCustomer && typeof renderChecklist === 'function') renderChecklist(); } catch (e) {}
   } catch (e) {
     console.error('Gem resultater fejlede:', e);
     showToast('Gem resultater fejlede: ' + String(e.message || e).slice(0, 150), 'error');
@@ -25737,8 +25787,14 @@ async function _applyReviewResultsInner() {
     const key = checkId;
     const prevStatus = assessments[key] && assessments[key].status;
     const prevComment = (assessments[key] && assessments[key].comment) || '';
-    // Et nyt review rører aldrig en kontrol, der allerede har en status (så manuelle vurderinger bevares)
-    if (prevStatus && prevStatus !== 'none') continue;
+    // Et nyt review opdaterer kun kontroller, som et tidligere review selv har sat (Src = auto) – eller alle, hvis man har valgt det.
+    // Accepteret / Tilvalg og dine egne vurderinger og noter bevares altid.
+    const prevSrc = assessments[key] && assessments[key].src;
+    const isAuto = prevSrc === 'auto';
+    if (prevStatus && prevStatus !== 'none') {
+      if (prevStatus === 'accepted' || prevStatus === 'option') continue;
+      if (!isAuto && !window._reviewRefreshAll) continue;
+    }
     // Et review må ikke overskrive en bevidst vurdering (Accepteret / Tilvalg) når kontrollen ikke er opfyldt
     let status = result.pass ? 'implemented' : 'declined';
     if (!result.pass && (prevStatus === 'accepted' || prevStatus === 'option')) status = prevStatus;
@@ -25746,7 +25802,8 @@ async function _applyReviewResultsInner() {
     // Update local assessments
     if (!assessments[key]) assessments[key] = { status: 'none', comment: '' };
     assessments[key].status = status;
-    assessments[key].comment = assessments[key].comment || result.detail;
+    assessments[key].src = 'auto';
+    assessments[key].comment = isAuto ? result.detail : (assessments[key].comment || result.detail);
 
     // Save to SharePoint
     try {
@@ -25755,10 +25812,11 @@ async function _applyReviewResultsInner() {
         CheckSpId: checkId,
         Status: status,
         Comment: result.detail.slice(0, 200),
-        UpdatedBy: currentUser?.email || ''
+        UpdatedBy: currentUser?.email || '',
+        Src: 'auto'
       };
-      // Har kontrollen allerede en note, skrives den ikke over
-      if (prevComment) delete data.Comment;
+      // Har kontrollen allerede en note, som du selv har skrevet, skrives den ikke over
+      if (prevComment && !isAuto) delete data.Comment;
 
       if (assessments[key].spId) {
         await updateItem(listIds.assessments, assessments[key].spId, data);
@@ -25917,7 +25975,7 @@ async function getListItems(listId) {
     allItems = allItems.concat(d.value || []);
     endpoint = d['@odata.nextLink'] ? d['@odata.nextLink'].replace('https://graph.microsoft.com/v1.0', '') : null;
   }
-  return allItems.map(i => {
+  const _mapped = allItems.map(i => {
     let parsed;
     try { parsed = { spId: i.id, ...JSON.parse(i.fields.Title) }; }
     catch(e) { parsed = { spId: i.id }; }
@@ -25928,6 +25986,24 @@ async function getListItems(listId) {
     }
     return parsed;
   });
+  return (typeof listIds !== 'undefined' && listId === listIds.assessments) ? _canonAssessments(_mapped) : _mapped;
+}
+// Findes samme kontrol flere gange for en kunde (dubletter), bruges den ÆLDSTE (den oprindelige vurdering).
+// Secure Score og rapport-fakta bruger den nyeste. Intet slettes.
+function _canonAssessments(list) {
+  const groups = {};
+  list.forEach(i => { if (!i.CustomerId || !i.CheckSpId) return; const k = i.CustomerId + '|' + i.CheckSpId; (groups[k] = groups[k] || []).push(i); });
+  const drop = new Set();
+  Object.values(groups).forEach(g => {
+    if (g.length < 2) return;
+    const id = g[0].CheckSpId; if (id === 'LATEST_REPORT') return;
+    g.sort((a, b) => Number(a.spId) - Number(b.spId));
+    const newest = id === 'SECURE_SCORE' || /^TF_\d+$/.test(id);
+    const keep = newest ? g[g.length - 1] : g[0];
+    if (id === 'SECURE_SCORE') { try { const o = JSON.parse(g[0].Comment || 'null'), n = JSON.parse(keep.Comment || 'null'); if (o && n && o.first) { n.first = o.first; keep.Comment = JSON.stringify(n); } } catch (e) {} }
+    g.forEach(x => { if (x !== keep) drop.add(x); });
+  });
+  return list.filter(x => !drop.has(x));
 }
 async function createItem(listId, data) {
   if (listId === listIds.assessments && 'Comment' in data) {
@@ -26575,7 +26651,7 @@ function buildSecurityCheckHtml(c, infos, dateStr, css0) {
         const f = found(i);
         h += `<div class="sxfind" style="border-left-color:${RPT_LV[i.lv].col};background:${RPT_LV[i.lv].bg};"><div class="sxft"><span>${escH(i.title)}</span>${bd(i.lv)}</div>
           ${f ? `<div class="sxff"><b>Hvad vi fandt:</b> ${escH(f)}</div>` : ''}
-          <div class="sxff"><b>Sådan bør det være:</b> ${escH(i.first)}${i.note ? ' ' + escH(i.note) : ''}</div></div>`;
+          <div class="sxff"><b>Sådan bør det være:</b> ${escH(i.first)}</div></div>`;
       });
       if (open.length > shown.length) h += `<p class="small">Derudover ${open.length - shown.length} mindre punkter, som fremgår af listen nedenfor, og som vi gennemgår sammen med jer.</p>`;
     }
@@ -27049,7 +27125,7 @@ async function saveAssessment(spId) {
       if (!demoData.assessments[selectedCustomer.spId]) demoData.assessments[selectedCustomer.spId] = {};
       demoData.assessments[selectedCustomer.spId][spId] = { ...a };
     } else {
-      const data = { CustomerId: selectedCustomer.spId, CheckSpId: key, Status: a.status, Comment: a.comment||'', UpdatedBy: currentUser?.email||'' };
+      const data = { CustomerId: selectedCustomer.spId, CheckSpId: key, Status: a.status, Comment: a.comment||'', UpdatedBy: currentUser?.email||'', Src: 'manual' };
       if (a.spId) await updateItem(listIds.assessments, a.spId, data);
       else {
         const r = await createItem(listIds.assessments, data);
