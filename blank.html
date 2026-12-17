@@ -1,1 +1,16 @@
-<!DOCTYPE html><html><head><title>Loading...</title></head><body></body></html>
+<!DOCTYPE html><html><head><title>Loading...</title></head><body><script>
+// Bruges som omdirigeringsside for login-vinduer (MSAL) og for administrator-godkendelse. Rører ikke MSAL's hash-håndtering.
+(function () {
+  try {
+    var q = new URLSearchParams(location.search);
+    if (q.get('admin_consent')) {
+      var ok = String(q.get('admin_consent')).toLowerCase() === 'true';
+      try { localStorage.setItem('baseline-adminconsent-done', ok ? String(Date.now()) : ''); } catch (e) {}
+      try { var bc = new BroadcastChannel('baseline-adminconsent'); bc.postMessage({ ok: ok }); bc.close(); } catch (e) {}
+      document.body.style.cssText = 'font:16px system-ui,sans-serif;padding:40px;text-align:center';
+      document.body.textContent = ok ? 'Godkendt. Du kan lukke dette vindue.' : 'Godkendelsen blev ikke gennemført: ' + (q.get('error_description') || q.get('error') || '');
+      if (ok) setTimeout(function () { window.close(); }, 600);
+    }
+  } catch (e) {}
+})();
+</script></body></html>
