@@ -24203,7 +24203,7 @@ function missingReviewScopes(tok) {
 }
 
 async function doReviewLogin() {
-  const APP_BUILD = 'Build 2026-12-17 z13 (samlet samtykke)';
+  const APP_BUILD = 'Build 2026-12-17 z14 (samlet samtykke, uden extraScopes)';
   console.log('Security Baseline Tracker', APP_BUILD);
   try { logReview('BUILD', 'implemented', APP_BUILD); } catch (e) {}
   try {
@@ -24225,18 +24225,7 @@ async function doReviewLogin() {
     const isScopeErr = (e) => /AADSTS650053|AADSTS70011|AADSTS650052|AADSTS500011|invalid_scope/i.test(String(e.errorMessage || e.message || e));
     let resp;
     try {
-      try {
-        // Ét login-vindue til alt: Graph + samtykke til Exchange og Teams, så der ikke skal logges ind igen for hver tjeneste
-        resp = await reviewMsalInstance.loginPopup({
-          scopes: reviewScopeList,
-          extraScopesToConsent: ['https://outlook.office365.com/.default', '48ac35b8-9aa8-4d74-927d-1f4a14a0b239/.default'],
-          prompt: 'select_account'
-        });
-      } catch (ex0) {
-        if (/user_cancelled|popup_window_error|empty_window_error|BrowserAuthError/i.test(String(ex0.errorCode || '') + ' ' + String(ex0.name || ''))) throw ex0;
-        console.warn('Samlet login med Exchange/Teams-samtykke fejlede, prøver kun Graph:', ex0.errorMessage || ex0.message);
-        resp = await reviewMsalInstance.loginPopup({ scopes: reviewScopeList, prompt: 'select_account' });
-      }
+      resp = await reviewMsalInstance.loginPopup({ scopes: reviewScopeList, prompt: 'select_account' });
     } catch (e1) {
       if (isScopeErr(e1)) {
         showToast('Appen mangler en rettighed i app-registreringen: ' + String(e1.errorMessage || e1.message).slice(0, 300), 'error');
