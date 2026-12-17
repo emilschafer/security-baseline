@@ -24215,7 +24215,7 @@ function missingReviewScopes(tok) {
 }
 
 async function doReviewLogin() {
-  const APP_BUILD = 'Build 2026-12-17 z26 (gentaget review opdaterer automatiske vurderinger)';
+  const APP_BUILD = 'Build 2026-12-17 z27 (licens-noter)';
   console.log('Security Baseline Tracker', APP_BUILD);
   try { logReview('BUILD', 'implemented', APP_BUILD); } catch (e) {}
   try {
@@ -25620,6 +25620,8 @@ async function runAutomatedReview() {
     try {
       const pr = window._psResults && window._psResults[c.check_id];
       if (pr && pr.pass !== null && pr.pass !== undefined && (pass === null || ['1.2.2', '1.3.3', '1.3.6', '1.3.9'].includes(c.check_id))) { pass = pr.pass; detail = pr.detail; }
+      // Mangler kunden licensen til kontrollen, skal det stå som note (ikke en generel "verificer"-tekst)
+      else if (pr && pr.pass === null && pass === null && /^Kunden har ikke en licens/.test(pr.detail || '')) { detail = pr.detail; }
     } catch (e) {}
     results[c.check_id] = { pass, detail, noteOnly: pass === null && /^(Kunden har ikke |Fejl:|Kunne ikke |Verificer |Denne kontrol|\d+ aktive CA)/.test(detail || '') };
     logReview(c.check_id, pass === true ? 'implemented' : pass === false ? 'declined' : 'none', detail);
@@ -25773,7 +25775,8 @@ async function _applyReviewResultsInner() {
       // Ikke vurderet automatisk. Licens-mangler skrives som note, status ændres ikke.
       if (!result.noteOnly) continue;
       if (!assessments[checkId]) assessments[checkId] = { status: 'none', comment: '' };
-      if (assessments[checkId].comment) continue;
+      // Eksisterende note bevares, medmindre den er en tidligere automatisk tekst (så licens-noter kan erstatte en gammel "Verificer…")
+      if (assessments[checkId].comment && !/^(Verificer |Kunden har ikke |Kunne ikke |Fejl:|Denne kontrol)/.test(assessments[checkId].comment)) continue;
       assessments[checkId].comment = result.detail;
       try {
         const nd = { CustomerId: reviewCustomerId, CheckSpId: checkId, Status: assessments[checkId].status || 'none', Comment: result.detail.slice(0, 200), UpdatedBy: currentUser?.email || '' };
