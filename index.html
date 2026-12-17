@@ -24175,19 +24175,31 @@ function askConsent(msg) {
   });
 }
 // Administrator-godkendelse i ét trin: åbner Microsofts godkendelsesside for hele appen (Graph, Exchange og Teams) i kundens tenant.
+// Vinduet lukker sig selv (blank.html) og giver appen besked, så review fortsætter af sig selv.
 function askAdminConsent(url, msg) {
   return new Promise(res => {
+    let bc = null; try { bc = new BroadcastChannel('baseline-adminconsent'); } catch (e) {}
+    let done = false;
+    const finish = (v) => { if (done) return; done = true; try { if (bc) bc.close(); } catch (e) {} window.removeEventListener('storage', onStorage); o.remove(); res(v); };
+    const onStorage = (ev) => { if (ev.key === 'baseline-adminconsent-done' && ev.newValue) finish(true); };
+    window.addEventListener('storage', onStorage);
+    if (bc) bc.onmessage = (ev) => { if (ev.data && ev.data.ok) finish(true); };
     const o = document.createElement('div');
     o.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:100000;display:flex;align-items:center;justify-content:center';
     const b = document.createElement('div');
     b.style.cssText = 'background:#fff;color:#111;max-width:500px;border-radius:10px;padding:22px;font:14px/1.5 system-ui,sans-serif;box-shadow:0 10px 40px rgba(0,0,0,.3)';
     const t = document.createElement('div'); t.style.cssText = 'white-space:pre-line;margin-bottom:18px'; t.textContent = msg;
+    const st = document.createElement('div'); st.style.cssText = 'color:#555;margin-bottom:14px;min-height:20px';
     const r = document.createElement('div'); r.style.textAlign = 'right';
     const mk = (txt, primary, fn) => { const x = document.createElement('button'); x.textContent = txt; x.style.cssText = 'margin-left:8px;padding:8px 16px;border-radius:6px;cursor:pointer;font-size:14px;border:1px solid ' + (primary ? '#1F3864' : '#bbb') + ';background:' + (primary ? '#1F3864' : '#fff') + ';color:' + (primary ? '#fff' : '#111'); x.onclick = fn; return x; };
-    r.appendChild(mk('Spring over', false, () => { o.remove(); res(false); }));
-    r.appendChild(mk('1. Åbn godkendelse', false, () => { window.open(url, '_blank'); }));
-    r.appendChild(mk('2. Færdig – fortsæt', true, () => { o.remove(); res(true); }));
-    b.appendChild(t); b.appendChild(r); o.appendChild(b); document.body.appendChild(o);
+    r.appendChild(mk('Spring over', false, () => finish(false)));
+    r.appendChild(mk('Er allerede godkendt – fortsæt', false, () => finish(true)));
+    r.appendChild(mk('Godkend', true, () => {
+      try { localStorage.removeItem('baseline-adminconsent-done'); } catch (e) {}
+      const w = window.open(url, 'baselineConsent', 'popup=yes,width=560,height=720');
+      st.textContent = w ? 'Log ind som administrator hos kunden og tryk Accepter. Review fortsætter automatisk bagefter.' : 'Vinduet blev blokeret – tillad popup-vinduer for siden og tryk Godkend igen.';
+    }));
+    b.appendChild(t); b.appendChild(st); b.appendChild(r); o.appendChild(b); document.body.appendChild(o);
   });
 }
 function tokenScopes(tok) {
@@ -24203,7 +24215,7 @@ function missingReviewScopes(tok) {
 }
 
 async function doReviewLogin() {
-  const APP_BUILD = 'Build 2026-12-17 z14 (samlet samtykke, uden extraScopes)';
+  const APP_BUILD = 'Build 2026-12-17 z16 (nye tokens efter godkendelse)';
   console.log('Security Baseline Tracker', APP_BUILD);
   try { logReview('BUILD', 'implemented', APP_BUILD); } catch (e) {}
   try {
@@ -24268,9 +24280,11 @@ async function doReviewLogin() {
     window._reviewUpn = resp.account.username || '';
     {
       // Token til Exchange og Teams. Først stille; hvis kunden ikke har godkendt endnu, spørges der én gang pr. tjeneste.
+      // Efter administrator-godkendelse skal tokens hentes på ny: MSAL giver ellers det gamle token fra cachen (uden Exchange.Manage)
+      let forceFresh = false;
       const getResourceToken = async (navn, scope) => {
         try {
-          return (await reviewMsalInstance.acquireTokenSilent({ scopes: [scope], account: resp.account })).accessToken;
+          return (await reviewMsalInstance.acquireTokenSilent({ scopes: [scope], account: resp.account, forceRefresh: forceFresh })).accessToken;
         } catch (se) {
           const sm = String(se.errorCode || '') + ' ' + String(se.name || '') + ' ' + String(se.errorMessage || se.message || se);
           if (!/interaction_required|consent_required|login_required|InteractionRequired|AADSTS65001|AADSTS50076|AADSTS50079/i.test(sm)) throw se;
@@ -24289,21 +24303,10 @@ async function doReviewLogin() {
         const exoOk = !!(exoSc && exoSc.some(x => /^Exchange\.Manage/i.test(x)));
         if (!exoOk || !teamsT) {
           const what = [!exoOk ? 'Exchange' : '', !teamsT ? 'Teams' : ''].filter(Boolean).join(' og ');
-          logReview('TOKEN', 'review', 'Kunden har ikke godkendt appen til ' + what + ' endnu – samlet samtykke til alle appens rettigheder startes');
-          // Samme samtykke som ved "Appen mangler godkendelse": .default på Graph med prompt=consent giver samtykke til ALLE rettigheder i appens registrering (også Exchange og Teams)
-          if (await askConsent('Denne kunde har endnu ikke godkendt appen til ' + what + '.\n\nTryk Godkend, log ind som administrator hos kunden og sæt flueben i "Samtykke på vegne af din organisation".')) {
-            try {
-              resp = await reviewMsalInstance.loginPopup({ scopes: ['https://graph.microsoft.com/.default'], prompt: 'consent', account: resp.account });
-              logReview('TOKEN', 'implemented', 'Samlet samtykke givet i kundens tenant');
-            } catch (ce) { console.warn('Samlet samtykke fejlede:', ce.errorMessage || ce.message); }
-            // Tjek igen; hvis Exchange stadig mangler, tilbyd administrator-godkendelsen som reserve
-            const exo2 = await silent('https://outlook.office365.com/.default');
-            const sc2 = exo2 ? tokenScopes(exo2) : null;
-            if (!(sc2 && sc2.some(x => /^Exchange\.Manage/i.test(x)))) {
-              const consentUrl = 'https://login.microsoftonline.com/' + resp.account.tenantId + '/adminconsent?client_id=' + APP_CONFIG.clientId;
-              await askAdminConsent(consentUrl, 'Exchange-rettigheden blev stadig ikke givet.\n\n1. Tryk "Åbn godkendelse", log ind som administrator hos kunden og tryk Accepter.\n2. Kom tilbage hertil og tryk "Færdig – fortsæt".');
-            }
-          }
+          logReview('TOKEN', 'review', 'Kunden har ikke godkendt appen til ' + what + ' endnu – administrator-godkendelse tilbydes');
+          const consentUrl = 'https://login.microsoftonline.com/' + resp.account.tenantId + '/adminconsent?client_id=' + APP_CONFIG.clientId + '&redirect_uri=' + encodeURIComponent(window.location.origin + '/blank.html');
+          const okc = await askAdminConsent(consentUrl, 'Denne kunde har endnu ikke godkendt appen til ' + what + '.\n\nTryk Godkend, log ind som administrator hos kunden og tryk Accepter.');
+          if (okc) { forceFresh = true; logReview('TOKEN', 'implemented', 'Administrator-godkendelse gennemført i kundens tenant – henter nye tokens'); }
         }
       }
       const wanted = [['Exchange', 'https://outlook.office365.com/.default', '_delExoToken'], ['Teams', '48ac35b8-9aa8-4d74-927d-1f4a14a0b239/.default', '_delTeamsToken']];
