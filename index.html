@@ -24215,7 +24215,7 @@ function missingReviewScopes(tok) {
 }
 
 async function doReviewLogin() {
-  const APP_BUILD = 'Build 2026-12-17 z29 (SharePoint-tegn afkodes)';
+  const APP_BUILD = 'Build 2026-12-17 z31 (licenser før admin)';
   console.log('Security Baseline Tracker', APP_BUILD);
   try { logReview('BUILD', 'implemented', APP_BUILD); } catch (e) {}
   try {
@@ -24614,8 +24614,8 @@ async function runAutomatedReview() {
       for (const a of actR.value) await addP(a.principal, 'a');
       for (const e of ((eligR && eligR.value) || [])) await addP(e.principal, 'e');
       for (const u of Array.from(users.values()).slice(0, 40)) {
-        const d = await callReviewGraph(`/users/${u.id}?$select=id,displayName,userPrincipalName,onPremisesSyncEnabled`);
-        if (d) { u.displayName = d.displayName || u.displayName; u.userPrincipalName = d.userPrincipalName || u.userPrincipalName; u.onPremisesSyncEnabled = d.onPremisesSyncEnabled; }
+        const d = await callReviewGraph(`/users/${u.id}?$select=id,displayName,userPrincipalName,onPremisesSyncEnabled,assignedLicenses`);
+        if (d) { u.displayName = d.displayName || u.displayName; u.userPrincipalName = d.userPrincipalName || u.userPrincipalName; u.onPremisesSyncEnabled = d.onPremisesSyncEnabled; u.assignedLicenses = d.assignedLicenses || []; }
       }
       gaMembers = { value: Array.from(users.values()) };
       gaCount = gaMembers.value.length;
@@ -24635,9 +24635,10 @@ async function runAutomatedReview() {
   try {
     const SKU_DA = { SPB:'Microsoft 365 Business Premium', SMB_BUSINESS_PREMIUM:'Microsoft 365 Business Premium', O365_BUSINESS_PREMIUM:'Microsoft 365 Business Standard', O365_BUSINESS_ESSENTIALS:'Microsoft 365 Business Basic', O365_BUSINESS:'Microsoft 365 Apps for business', SPE_E3:'Microsoft 365 E3', SPE_E5:'Microsoft 365 E5', SPE_F1:'Microsoft 365 F3', ENTERPRISEPACK:'Office 365 E3', ENTERPRISEPREMIUM:'Office 365 E5', STANDARDPACK:'Office 365 E1', EXCHANGESTANDARD:'Exchange Online (Plan 1)', EXCHANGEENTERPRISE:'Exchange Online (Plan 2)', EXCHANGEDESKLESS:'Exchange Online Kiosk', OFFICESUBSCRIPTION:'Microsoft 365 Apps for enterprise', ATP_ENTERPRISE:'Defender for Office 365 (Plan 1)', THREAT_INTELLIGENCE:'Defender for Office 365 (Plan 2)', AAD_PREMIUM:'Entra ID P1', AAD_PREMIUM_P2:'Entra ID P2', EMS:'Enterprise Mobility + Security E3', EMSPREMIUM:'Enterprise Mobility + Security E5', INTUNE_A:'Intune (Plan 1)', DEFENDER_ENDPOINT_P1:'Defender for Endpoint (Plan 1)', MCOEV:'Teams Telefon', TEAMS_ESSENTIALS_AAD:'Teams Essentials', Microsoft_Teams_Exploratory_Dept:'Teams Exploratory', POWER_BI_PRO:'Power BI Pro', VISIOCLIENT:'Visio (Plan 2)', PROJECTPROFESSIONAL:'Project Plan 3', WINDOWS_STORE:'Windows Store' };
     const F = { v: 1, d: new Date().toISOString().slice(0, 10) };
-    F.ga = (gaMembers?.value || []).slice(0, 15).map(u => [u.displayName || '', u.userPrincipalName || '', u.onPremisesSyncEnabled ? 1 : 0]);
-    F.gaN = gaCount; F.gaI = gaInfo.replace(/^\s*\[|\]\s*$/g, '');
     const skus = await callReviewGraph('/subscribedSkus');
+    const skuNm = {}; (skus?.value || []).forEach(k => { skuNm[k.skuId] = SKU_DA[k.skuPartNumber] || String(k.skuPartNumber || '').replace(/_/g, ' '); });
+    F.ga = (gaMembers?.value || []).slice(0, 15).map(u => { const g = [u.displayName || '', u.userPrincipalName || '', u.onPremisesSyncEnabled ? 1 : 0]; if (Array.isArray(u.assignedLicenses)) g.push(u.assignedLicenses.map(l => skuNm[l.skuId] || 'Ukendt licens')); return g; });
+    F.gaN = gaCount; F.gaI = gaInfo.replace(/^\s*\[|\]\s*$/g, '');
     F.lic = (skus?.value || [])
       .filter(k => (k.capabilityStatus || 'Enabled') !== 'Deleted' && ((k.prepaidUnits && k.prepaidUnits.enabled) || 0) > 0 && ((k.prepaidUnits && k.prepaidUnits.enabled) || 0) < 10000)
       .map(k => [SKU_DA[k.skuPartNumber] || String(k.skuPartNumber || '').replace(/_/g, ' '), k.consumedUnits || 0, k.prepaidUnits.enabled])
@@ -26596,10 +26597,11 @@ function buildSecurityCheckHtml(c, infos, dateStr, css0) {
   const bd = k => `<span class="sxbd" style="background:${RPT_LV[k].bg};color:${RPT_LV[k].col}">● ${RPT_LV[k].lbl}</span>`;
   const tile = (v, l, k) => `<div class="sxtile"${k ? ` style="border-top:3px solid ${LVC[k]}"` : ''}><div class="sxtv"${k ? ` style="color:${LVC[k]}"` : ''}>${escH(v)}</div><div class="sxtl">${escH(l)}</div></div>`;
   const tiles = a => a.length ? `<div class="sxtiles">${a.join('')}</div>` : '';
-  const tbl = (head, rows) => `<table class="sxdt"><tr>${head.map(x => `<th>${escH(x)}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(x => `<td>${String(x).startsWith('<') ? x : escH(x)}</td>`).join('')}</tr>`).join('')}</table>`;
+  const tbl = (head, rows, w) => `<table class="sxdt">${w ? '<colgroup>' + w.map(x => `<col style="width:${x}%">`).join('') + '</colgroup>' : ''}<tr>${head.map(x => `<th>${escH(x)}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(x => `<td>${String(x).startsWith('<') ? x : escH(x)}</td>`).join('')}</tr>`).join('')}</table>`;
   const yn = (ok, t) => `<b style="color:${ok ? LVC.ok : LVC.crit}">${ok ? '✓' : '✗'}</b> ${escH(t)}`;
   const byId = {}; infos.forEach(i => { byId[i.id] = i; });
-  const found = i => (i.id === '1.1.3' && F.ga && F.ga.length) ? 'I har ' + (F.gaN || F.ga.length) + ' globale administratorer (anbefalet 2–4).' : (FF[i.id] || '');
+  const licNote = i => { const m = /^Kunden har ikke en licens[^(]*\(kræver ([^)]*)\)/.exec(i.comment || ''); return m ? 'Jeres nuværende licenser dækker ikke dette (kræver ' + m[1] + ').' : ''; };
+  const found = i => (i.id === '1.1.3' && F.ga && F.ga.length) ? 'I har ' + (F.gaN || F.ga.length) + ' globale administratorer (anbefalet 2–4).' : (FF[i.id] || licNote(i));
   const byArea = n => infos.filter(i => i.area === n);
   const areaLv = n => { const a = byArea(n).filter(i => i.lv); if (!a.length) return null; if (a.some(i => i.lv === 'crit')) return 'crit'; if (a.some(i => i.lv === 'warn')) return 'warn'; if (a.every(i => i.lv === 'acc' || i.lv === 'ok') && a.some(i => i.lv === 'ok')) return 'ok'; return 'acc'; };
   const assessedAll = infos.filter(i => i.lv);
@@ -26624,10 +26626,14 @@ function buildSecurityCheckHtml(c, infos, dateStr, css0) {
     let o = '';
     if (n === 1) {
       if (F.u) o += tiles([tile(F.u[0], 'Aktive brugere'), tile(F.u[1], 'Med licens'), tile(F.u[0] - F.u[1], 'Aktive uden licens', (F.u[0] - F.u[1]) > 0 ? 'warn' : null), tile(F.u[2], 'Deaktiverede'), tile(F.u[3], 'Gæstebrugere'), tile(F.gaN || (F.ga || []).length, 'Globale administratorer', (F.gaN >= 2 && F.gaN <= 4) ? 'ok' : 'crit')]);
-      const parts = [];
-      if (F.ga && F.ga.length) parts.push(`<div><h4>Globale administratorer</h4>${tbl(['Navn', 'Brugernavn', 'Konto'], F.ga.map(g => [g[0] || '', g[1] || '', g[2] ? 'Synkroniseret' : 'Kun i skyen']))}</div>`);
-      if (F.lic && F.lic.length) parts.push(`<div><h4>Licenser</h4>${tbl(['Licens', 'Tildelt', 'Købt', 'Ledige'], F.lic.map(l => [l[0], l[1], l[2], Math.max(0, l[2] - l[1])]))}</div>`);
-      if (parts.length) o += `<div class="sxtwo">${parts.join('')}</div>`;
+      if (F.lic && F.lic.length) o += `<h4>Licenser</h4>` + tbl(['Licens', 'Tildelt', 'Købt', 'Ledige'], F.lic.map(l => [l[0], l[1], l[2], Math.max(0, l[2] - l[1])]), [55, 15, 15, 15]);
+      if (F.ga && F.ga.length) {
+        const hasLic = F.ga.some(g => Array.isArray(g[3]));
+        const nLic = F.ga.filter(g => Array.isArray(g[3]) && g[3].length).length;
+        const licCell = g => !Array.isArray(g[3]) ? '–' : (g[3].length ? `<span style="color:${LVC.warn};font-weight:bold;">${escH(g[3].join(', '))}</span>` : `<span style="color:${LVC.ok};">Ingen licens</span>`);
+        o += `<h4>Globale administratorer</h4>${hasLic ? `<p class="small">${nLic} af ${F.ga.length} administratorer har en produktlicens. Administratorkonti bør ikke have licenser (fx Exchange, Teams eller Office), så en kompromitteret konto kan gøre mindst mulig skade.</p>` : ''}` +
+          tbl(hasLic ? ['Navn', 'Brugernavn', 'Konto', 'Licens'] : ['Navn', 'Brugernavn', 'Konto'], F.ga.map(g => [g[0] || '', g[1] || '', g[2] ? 'Synkroniseret' : 'Kun i skyen'].concat(hasLic ? [licCell(g)] : [])), hasLic ? [19, 37, 17, 27] : [28, 48, 24]);
+      }
       if (X.sd !== undefined || X.ca) o += `<h4>To-trins-godkendelse (MFA)</h4><p class="small">${X.sd === 1 ? 'Security Defaults er slået til, så alle skal bruge to-trins-godkendelse.' : (X.ca && X.ca.mA ? 'En Conditional Access-politik kræver to-trins-godkendelse for alle brugere.' : 'Ingen regel kræver to-trins-godkendelse for alle brugere.')}</p>`;
     } else if (n === 2 && X.sp) {
       const cap = { disabled: 'Slået fra', existingExternalUserSharingOnly: 'Kun eksisterende gæster', externalUserSharingOnly: 'Nye og eksisterende gæster', externalUserAndGuestSharing: 'Alle inkl. anonyme links' }[X.sp.c];
@@ -26636,8 +26642,8 @@ function buildSecurityCheckHtml(c, infos, dateStr, css0) {
       const rows = [['2.1.8', 'SPF'], ['2.1.9', 'DKIM'], ['2.1.10', 'DMARC']].filter(r => byId[r[0]] && byId[r[0]].lv).map(r => { const i = byId[r[0]]; const ok = i.lv === 'ok' || i.lv === 'acc'; return [`<b>${r[1]}</b>`, yn(ok, ok ? 'I orden' : (FF[r[0]] || 'Ikke på plads')), escH(i.first)]; });
       if (rows.length) o += `<h4>Beskyttelse mod falske mails i jeres domæne</h4>${tbl(['Kontrol', 'Resultat', 'Betydning'], rows)}`;
     } else if (n === 4 && X.ca) {
-      o += tiles([tile(X.ca.a, 'Aktive Conditional Access-politikker', X.ca.a ? null : 'crit'), tile(X.ca.r, 'Kun rapport-tilstand'), tile(X.ca.d, 'Deaktiverede'), tile(X.ca.l, 'Kendte lokationer')]);
-      o += `<h4>Basis-politikker vi forventer</h4>${tbl(['Politik', 'Status'], [['To-trins-godkendelse for alle brugere', yn(X.ca.mA, X.ca.mA ? 'På plads' : 'Mangler')], ['To-trins-godkendelse for administratorer', yn(X.ca.mR, X.ca.mR ? 'På plads' : 'Mangler')], ['Gammel login-metode (legacy) blokeret', yn(X.ca.lg, X.ca.lg ? 'På plads' : 'Mangler')], ['Krav om godkendt enhed', yn(X.ca.dv, X.ca.dv ? 'På plads' : 'Mangler')], ['Kendte lokationer defineret', yn(X.ca.l > 0, X.ca.l > 0 ? 'På plads' : 'Mangler')]])}`;
+      o += tiles([tile(X.ca.a, 'Aktive Conditional Access-politikker', (X.ca.a || X.sd === 1) ? null : 'crit'), tile(X.ca.r, 'Kun rapport-tilstand'), tile(X.ca.d, 'Deaktiverede'), tile(X.ca.l, 'Kendte lokationer')]);
+      o += `<h4>Basis-politikker vi forventer</h4>${tbl(['Politik', 'Status'], [['To-trins-godkendelse for alle brugere', yn(X.ca.mA || X.sd === 1, X.ca.mA ? 'På plads' : X.sd === 1 ? 'Dækket af Security Defaults' : 'Mangler')], ['To-trins-godkendelse for administratorer', yn(X.ca.mR || X.sd === 1, X.ca.mR ? 'På plads' : X.sd === 1 ? 'Dækket af Security Defaults' : 'Mangler')], ['Gammel login-metode (legacy) blokeret', yn(X.ca.lg || X.sd === 1, X.ca.lg ? 'På plads' : X.sd === 1 ? 'Dækket af Security Defaults' : 'Mangler')], ['Krav om godkendt enhed', yn(X.ca.dv, X.ca.dv ? 'På plads' : 'Mangler')], ['Kendte lokationer defineret', yn(X.ca.l > 0, X.ca.l > 0 ? 'På plads' : 'Mangler')]])}`;
     } else if (n === 5 && X.dv) {
       o += tiles([tile(X.dv.n, 'Enheder i Entra'), tile(X.dv.s, 'Inaktive i over 90 dage', X.dv.s ? 'warn' : null), tile(X.dv.c, 'Kompatible enheder')]);
       const T = obj => Object.entries(obj).map(([k, v]) => [k, v]);
@@ -26646,7 +26652,7 @@ function buildSecurityCheckHtml(c, infos, dateStr, css0) {
       o += tiles([tile(X.ap.n, 'App-registreringer'), tile(X.ap.o, 'Uden ejer', X.ap.o ? 'warn' : null), tile(X.ap.rn, 'Apps med risikable rettigheder', X.ap.rn ? 'warn' : null), tile(X.ap.x, 'Udløbne nøgler', X.ap.x ? 'warn' : null)]);
       if (X.ap.r && X.ap.r.length) o += `<h4>Apps med rettigheder, vi bør se nærmere på</h4>${tbl(['App', 'Risikable rettigheder'], X.ap.r)}`;
     } else if (n === 7) {
-      const lvTxt = id => byId[id] && byId[id].lv ? (byId[id].lv === 'ok' || byId[id].lv === 'acc' ? ['I orden', 'ok'] : ['Mangler', 'crit']) : null;
+      const lvTxt = id => byId[id] && byId[id].lv ? (byId[id].lv === 'ok' || byId[id].lv === 'acc' ? ['I orden', 'ok'] : licNote(byId[id]) ? ['Kræver licens', 'warn'] : ['Mangler', 'crit']) : null;
       const t = [];
       if (sc) t.push(tile(String(sc.now).replace('.', ',') + ' %', 'Secure Score', sc.now >= 70 ? 'ok' : 'warn'));
       [['3.1.1', 'Sikkerhedslog (audit)'], ['2.1.1', 'Safe Links'], ['2.1.4', 'Safe Attachments']].forEach(r => { const v = lvTxt(r[0]); if (v) t.push(tile(v[0], r[1], v[1])); });
@@ -26678,21 +26684,26 @@ function buildSecurityCheckHtml(c, infos, dateStr, css0) {
     if (accs.length) {
       h += '<h4>Bevidste valg</h4>' + accs.map(i => `<div class="sxfind" style="border-left-color:${LVC.acc};background:${RPT_LV.acc.bg};"><div class="sxft"><span>${escH(i.title)}</span>${bd('acc')}</div><div class="sxff">I har valgt at beholde den nuværende opsætning. Vi har noteret det som et bevidst valg.${i.comment ? ' (' + escH(i.comment) + ')' : ''}</div></div>`).join('');
     }
-    const order = { crit: 0, warn: 1, acc: 2, ok: 3 };
-    h += `<h4>Alle kontroller i området</h4><table class="sxck"><tr><th></th><th>Kontrol</th><th>Resultat hos jer</th></tr>` +
-      assessed.slice().sort((x, y) => order[x.lv] - order[y.lv]).map(i => `<tr><td class="sxic" style="color:${LVC[i.lv]}">${i.lv === 'ok' ? '✓' : i.lv === 'acc' ? '●' : '✗'}</td><td>${escH(i.title)}</td><td class="sxmu">${escH(i.lv === 'ok' ? '' : (found(i) || (i.lv === 'acc' ? 'Bevidst valg' : '')))}</td></tr>`).join('') + '</table>';
+    const order = { crit: 0, warn: 1, acc: 2 };
+    const notOk = assessed.filter(i => i.lv !== 'ok').sort((x, y) => order[x.lv] - order[y.lv]);
+    const okL = assessed.filter(i => i.lv === 'ok');
+    h += `<h4>Alle kontroller i området</h4>`;
+    if (notOk.length) h += `<table class="sxck"><tr><th></th><th>Kontrol</th><th>Resultat hos jer</th></tr>` + notOk.map(i => `<tr><td class="sxic" style="color:${LVC[i.lv]}">${i.lv === 'acc' ? '●' : '✗'}</td><td>${escH(i.title)}</td><td class="sxmu">${escH(found(i) || (i.lv === 'acc' ? 'Bevidst valg' : ''))}</td></tr>`).join('') + '</table>';
+    if (okL.length) h += `<div class="sxokh">I orden (${okL.length})</div><ul class="sxok">` + okL.map(i => `<li><b style="color:${LVC.ok}">✓</b> ${escH(i.title)}</li>`).join('') + '</ul>';
     if (k === 6) h += `<div class="box" style="page-break-inside:avoid;break-inside:avoid;"><b style="color:#1F3864;">Hvad sker der nu?</b><p>Vi foreslår et kort møde, hvor vi sammen prioriterer fundene og lægger en plan. De vigtigste punkter kan vi typisk få på plads hurtigt, og de løfter sikkerheden markant. Kontakt din faste kontaktperson hos ADDvision, så tager vi den derfra.</p></div>`;
     h += '</div>';
   });
   const css = css0 + `
   .sxbd{display:inline-block;padding:2px 10px;border-radius:12px;font-size:8.5pt;font-weight:bold;white-space:nowrap}
-  .sxtiles{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.sxtile{flex:1 1 105px;min-width:105px;background:#F9FAFB;border:1px solid #E5E7EB;border-radius:6px;padding:9px 10px;text-align:center}.sxtv{font-size:16pt;font-weight:bold;color:#1F3864}.sxtl{font-size:8pt;color:#6B7280;margin-top:2px}
+  .sxtiles{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.sxtile{flex:1 1 80px;min-width:80px;background:#F9FAFB;border:1px solid #E5E7EB;border-radius:6px;padding:9px 10px;text-align:center}.sxtv{font-size:16pt;font-weight:bold;color:#1F3864}.sxtl{font-size:8pt;color:#6B7280;margin-top:2px}
   table.sxov{width:100%;border-collapse:separate;border-spacing:0 3px;font-size:9.5pt}.sxov td{padding:5px 12px}.sxov td:first-child{border-radius:6px 0 0 6px}.sxov td:last-child{border-radius:0 6px 6px 0}
   table.sxscore{width:100%;background:#EEF2F8;border-radius:8px;margin:10px 0}.sxscore td{padding:12px 16px;vertical-align:middle}.sxbig{font-size:26pt;font-weight:bold;color:#1F3864}.sxbar{height:9px;background:#D1D5DB;border-radius:5px;margin:6px 0;width:260px}.sxbar i{display:block;height:9px;border-radius:5px;background:#D97706}
   .sxah{display:flex;align-items:center;gap:10px;border-bottom:2px solid #1F3864;padding-bottom:8px;margin-bottom:4px}.sxan{background:#1F3864;color:#fff;border-radius:6px;min-width:28px;height:28px;line-height:28px;text-align:center;font-weight:bold}.sxat{flex:1;font-size:14pt;font-weight:bold;color:#1F3864}.sxsum{font-size:9pt;color:#6B7280;margin:6px 0}
   .sxfind{border-left:4px solid;border-radius:0 6px 6px 0;padding:7px 11px;margin-bottom:6px;page-break-inside:avoid;break-inside:avoid}.sxft{font-weight:bold;display:flex;gap:8px;align-items:center;justify-content:space-between}.sxff{font-size:9.5pt;margin-top:3px}
   table.sxdt,table.sxck{width:100%;border-collapse:collapse;font-size:9pt;margin-bottom:6px}.sxdt th,.sxck th{background:#F3F4F6;text-align:left;padding:5px 8px;font-size:8pt;text-transform:uppercase;letter-spacing:.04em;color:#6B7280;border-bottom:1px solid #D1D5DB}.sxdt td,.sxck td{padding:5px 8px;border-bottom:1px solid #E5E7EB;vertical-align:top}.sxic{width:22px;font-weight:bold;font-size:11pt}.sxmu{color:#6B7280}
-  .sxtwo{display:flex;gap:14px}.sxtwo>div{flex:1}h4{font-size:9pt;text-transform:uppercase;letter-spacing:.06em;color:#6B7280;margin:14px 0 6px}`;
+  table.sxdt{table-layout:fixed}.sxdt td,.sxck td{word-break:break-word;overflow-wrap:anywhere}.sxdt tr,.sxck tr,.sxfind,.sxtile{page-break-inside:avoid;break-inside:avoid}.sxdt tr:nth-child(even) td{background:#FAFAFB}
+  ul.sxok{columns:2;column-gap:24px;list-style:none;margin:2px 0 0;padding:0;font-size:9pt}ul.sxok li{margin:1px 0;padding:0}.sxokh{font-size:9pt;font-weight:bold;color:#16A34A;margin:10px 0 2px;page-break-after:avoid;break-after:avoid}
+  .sxtwo{display:flex;gap:14px}.sxtwo>div{flex:1}h4{page-break-after:avoid;break-after:avoid;font-size:9pt;text-transform:uppercase;letter-spacing:.06em;color:#6B7280;margin:14px 0 6px}`;
   return { css, body: h, title: 'Sikkerhedstjek – ' + c.name + '' };
 }
 function buildSimpleReportHtml(c, kind) {
