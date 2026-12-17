@@ -24157,7 +24157,7 @@ function closeReview() {
   reviewMsalInstance = null;
 }
 
-const REVIEW_REQUIRED_SCOPES = ['Directory.Read.All','Policy.Read.All','Group.Read.All','AccessReview.Read.All','SecurityEvents.Read.All','RoleManagement.Read.Directory','RoleManagementPolicy.Read.Directory','SharePointTenantSettings.Read.All','DeviceManagementServiceConfig.Read.All','TeamworkAppSettings.Read.All'];
+const REVIEW_REQUIRED_SCOPES = ['Directory.Read.All','Policy.Read.All','Group.Read.All','AccessReview.Read.All','SecurityEvents.Read.All','RoleManagement.Read.Directory','RoleManagementPolicy.Read.Directory','SharePointTenantSettings.Read.All','DeviceManagementServiceConfig.Read.All','TeamworkAppSettings.Read.All','AuditLog.Read.All','DeviceManagementConfiguration.Read.All'];
 
 // Egen dialog i stedet for confirm(): confirm() bliver blokeret af browseren, hvis siden ikke er den aktive fane (fx efter et login-popup),
 // og så blev Exchange/Teams-godkendelsen tavst afvist. Knappen giver også det klik, popup-vinduet skal bruge.
@@ -24187,7 +24187,7 @@ function missingReviewScopes(tok) {
 }
 
 async function doReviewLogin() {
-  const APP_BUILD = 'Build 2026-12-17 z9 (godkendelsesdialog)';
+  const APP_BUILD = 'Build 2026-12-17 z10 (admin-godkendelse)';
   console.log('Security Baseline Tracker', APP_BUILD);
   try { logReview('BUILD', 'implemented', APP_BUILD); } catch (e) {}
   try {
@@ -24282,6 +24282,11 @@ async function doReviewLogin() {
               }
               tsc = tokenScopes(tok);
               console.log('Exchange-token (efter consent) scopes:', tsc ? tsc.join(' ') : '(ukendt)');
+              if (tsc && !tsc.some(x => /^Exchange\.Manage/i.test(x))) {
+                // Popup-samtykket gav ikke Exchange.Manage: åbn administrator-godkendelsen for hele appen i kundens tenant
+                const consentUrl = 'https://login.microsoftonline.com/' + resp.account.tenantId + '/adminconsent?client_id=' + APP_CONFIG.clientId;
+                if (await askConsent('Exchange-rettigheden blev ikke givet via det almindelige vindue hos denne kunde.\n\nTryk Godkend for at åbne administrator-godkendelsen. Log ind som administrator hos kunden, tryk Accepter, og kør derefter review igen.')) window.open(consentUrl, '_blank');
+              }
             }
           }
           window[key] = tok;
