@@ -24215,7 +24215,7 @@ function missingReviewScopes(tok) {
 }
 
 async function doReviewLogin() {
-  const APP_BUILD = 'Build 2026-12-17 z31 (licenser før admin)';
+  const APP_BUILD = 'Build 2026-12-17 z36 (sidetal bevaret)';
   console.log('Security Baseline Tracker', APP_BUILD);
   try { logReview('BUILD', 'implemented', APP_BUILD); } catch (e) {}
   try {
@@ -26668,7 +26668,7 @@ function buildSecurityCheckHtml(c, infos, dateStr, css0) {
     const open = assessed.filter(i => i.lv === 'crit' || i.lv === 'warn').sort((x, y) => RPT_LV[x.lv].rank - RPT_LV[y.lv].rank || impSort(x, y));
     const shown = open.filter(i => i.lv === 'crit').concat(open.filter(i => i.lv === 'warn').slice(0, 5));
     const accs = assessed.filter(i => i.lv === 'acc');
-    h += `<div style="page-break-before:always;"><div class="sxah"><span class="sxan">${k + 1}</span><span class="sxat">${escH(nm)}</span>${lk ? bd(lk) : '<span class="small">Ikke vurderet endnu</span>'}</div>
+    h += `<div class="sxarea" style="${k === 0 ? 'page-break-before:always;' : 'margin-top:26px;'}"><div class="sxah"><span class="sxan">${k + 1}</span><span class="sxat">${escH(nm)}</span>${lk ? bd(lk) : '<span class="small">Ikke vurderet endnu</span>'}</div>
       <p class="sxsum"><b>${assessed.length}</b> kontroller vurderet · <b style="color:${LVC.crit}">${cnt('crit')}</b> kritiske · <b style="color:${LVC.warn}">${cnt('warn')}</b> bør ses på · <b style="color:${LVC.ok}">${cnt('ok') + cnt('acc')}</b> i orden/accepteret</p>`;
     h += areaData(k + 1);
     if (shown.length) {
@@ -26689,11 +26689,12 @@ function buildSecurityCheckHtml(c, infos, dateStr, css0) {
     const okL = assessed.filter(i => i.lv === 'ok');
     h += `<h4>Alle kontroller i området</h4>`;
     if (notOk.length) h += `<table class="sxck"><tr><th></th><th>Kontrol</th><th>Resultat hos jer</th></tr>` + notOk.map(i => `<tr><td class="sxic" style="color:${LVC[i.lv]}">${i.lv === 'acc' ? '●' : '✗'}</td><td>${escH(i.title)}</td><td class="sxmu">${escH(found(i) || (i.lv === 'acc' ? 'Bevidst valg' : ''))}</td></tr>`).join('') + '</table>';
-    if (okL.length) h += `<div class="sxokh">I orden (${okL.length})</div><ul class="sxok">` + okL.map(i => `<li><b style="color:${LVC.ok}">✓</b> ${escH(i.title)}</li>`).join('') + '</ul>';
+    if (okL.length) h += `<div class="sxokh">I orden (${okL.length})</div><div class="sxok">` + okL.map(i => `<div class="sxokr"><b style="color:${LVC.ok}">✓</b> ${escH(i.title)}</div>`).join('') + '</div>';
     if (k === 6) h += `<div class="box" style="page-break-inside:avoid;break-inside:avoid;"><b style="color:#1F3864;">Hvad sker der nu?</b><p>Vi foreslår et kort møde, hvor vi sammen prioriterer fundene og lægger en plan. De vigtigste punkter kan vi typisk få på plads hurtigt, og de løfter sikkerheden markant. Kontakt din faste kontaktperson hos ADDvision, så tager vi den derfra.</p></div>`;
     h += '</div>';
   });
   const css = css0 + `
+  .sxah{page-break-after:avoid;break-after:avoid}.sxsum{page-break-after:avoid;break-after:avoid}.sxarea>h4{page-break-after:avoid;break-after:avoid}
   .sxbd{display:inline-block;padding:2px 10px;border-radius:12px;font-size:8.5pt;font-weight:bold;white-space:nowrap}
   .sxtiles{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.sxtile{flex:1 1 80px;min-width:80px;background:#F9FAFB;border:1px solid #E5E7EB;border-radius:6px;padding:9px 10px;text-align:center}.sxtv{font-size:16pt;font-weight:bold;color:#1F3864}.sxtl{font-size:8pt;color:#6B7280;margin-top:2px}
   table.sxov{width:100%;border-collapse:separate;border-spacing:0 3px;font-size:9.5pt}.sxov td{padding:5px 12px}.sxov td:first-child{border-radius:6px 0 0 6px}.sxov td:last-child{border-radius:0 6px 6px 0}
@@ -26702,8 +26703,9 @@ function buildSecurityCheckHtml(c, infos, dateStr, css0) {
   .sxfind{border-left:4px solid;border-radius:0 6px 6px 0;padding:7px 11px;margin-bottom:6px;page-break-inside:avoid;break-inside:avoid}.sxft{font-weight:bold;display:flex;gap:8px;align-items:center;justify-content:space-between}.sxff{font-size:9.5pt;margin-top:3px}
   table.sxdt,table.sxck{width:100%;border-collapse:collapse;font-size:9pt;margin-bottom:6px}.sxdt th,.sxck th{background:#F3F4F6;text-align:left;padding:5px 8px;font-size:8pt;text-transform:uppercase;letter-spacing:.04em;color:#6B7280;border-bottom:1px solid #D1D5DB}.sxdt td,.sxck td{padding:5px 8px;border-bottom:1px solid #E5E7EB;vertical-align:top}.sxic{width:22px;font-weight:bold;font-size:11pt}.sxmu{color:#6B7280}
   table.sxdt{table-layout:fixed}.sxdt td,.sxck td{word-break:break-word;overflow-wrap:anywhere}.sxdt tr,.sxck tr,.sxfind,.sxtile{page-break-inside:avoid;break-inside:avoid}.sxdt tr:nth-child(even) td{background:#FAFAFB}
-  ul.sxok{columns:2;column-gap:24px;list-style:none;margin:2px 0 0;padding:0;font-size:9pt}ul.sxok li{margin:1px 0;padding:0}.sxokh{font-size:9pt;font-weight:bold;color:#16A34A;margin:10px 0 2px;page-break-after:avoid;break-after:avoid}
-  .sxtwo{display:flex;gap:14px}.sxtwo>div{flex:1}h4{page-break-after:avoid;break-after:avoid;font-size:9pt;text-transform:uppercase;letter-spacing:.06em;color:#6B7280;margin:14px 0 6px}`;
+  div.sxok{display:block;margin:2px 0 0;padding:0;font-size:9pt;column-count:1!important}div.sxokr{display:block;width:100%;margin:2px 0;padding:0;page-break-inside:avoid;break-inside:avoid}.sxokh{font-size:9pt;font-weight:bold;color:#16A34A;margin:10px 0 2px;page-break-after:avoid;break-after:avoid}
+  .sxtwo{display:flex;gap:14px}.sxtwo>div{flex:1}h4{page-break-after:avoid;break-after:avoid;font-size:9pt;text-transform:uppercase;letter-spacing:.06em;color:#6B7280;margin:26px 0 8px}table.sxdt,table.sxck{margin-bottom:12px}.sxdt td,.sxck td{padding-top:6px;padding-bottom:6px}.sxdt+p,.sxdt+.sxokh{margin-top:14px}`;
+  h += '<p class="small" style="text-align:center;margin-top:18px;">ADDvision · Sikkerhedstjek · rapportversion z34</p>';
   return { css, body: h, title: 'Sikkerhedstjek – ' + c.name + '' };
 }
 function buildSimpleReportHtml(c, kind) {
@@ -26869,6 +26871,11 @@ async function exportSimpleReport(spId, kind, fmt) {
   } catch (e) { showToast('Fejl: ' + e.message, 'error'); }
   finally { assessments = prev; window._rptScoreNew = null; window._rptScoreBefore = null; }
 }
+// PDF-dokument: browserens egne sidehoved/sidefod (adresse, dato, titel) erstattes af kun "Side X af Y" nederst til højre
+function rptPdfDoc(r) {
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${escH(r.title)}</title><style>${r.css}
+  @page{size:A4;margin:15mm 16mm 17mm;@top-left{content:''}@top-center{content:''}@top-right{content:''}@bottom-left{content:''}@bottom-center{content:''}@bottom-right{content:'Side ' counter(page) ' af ' counter(pages);font-size:8.5pt;color:#6B7280;font-family:Calibri,Arial,sans-serif}}html,body{margin:0;padding:0}</style></head><body>${r.body}</body></html>`;
+}
 function _exportSimpleReportNow(spId, kind, fmt) {
   const c = customers.find(x => x.spId === spId);
   if (!c) return;
@@ -26889,7 +26896,7 @@ function _exportSimpleReportNow(spId, kind, fmt) {
       fr.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
       document.body.appendChild(fr);
       const d = fr.contentWindow.document;
-      d.open(); d.write(`<!doctype html><html><head><meta charset="utf-8"><title>${escH(r.title)}</title><style>${r.css}</style></head><body>${r.body}</body></html>`); d.close();
+      d.open(); d.write(rptPdfDoc(r)); d.close();
       const oldTitle = document.title; document.title = r.title;
       setTimeout(() => {
         try { fr.contentWindow.focus(); fr.contentWindow.print(); } catch (e) {}
