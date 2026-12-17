@@ -24215,7 +24215,7 @@ function missingReviewScopes(tok) {
 }
 
 async function doReviewLogin() {
-  const APP_BUILD = 'Build 2026-12-17 z16 (nye tokens efter godkendelse)';
+  const APP_BUILD = 'Build 2026-12-17 z17 (godkendelsestjek med log)';
   console.log('Security Baseline Tracker', APP_BUILD);
   try { logReview('BUILD', 'implemented', APP_BUILD); } catch (e) {}
   try {
@@ -24296,16 +24296,18 @@ async function doReviewLogin() {
       };
       // Har kunden allerede godkendt appen til Exchange (Exchange.Manage) og Teams? Ellers ét samlet administrator-godkendelsestrin i stedet for mange popup-vinduer.
       {
-        const silent = async (scope) => { try { return (await reviewMsalInstance.acquireTokenSilent({ scopes: [scope], account: resp.account })).accessToken; } catch (e) { return null; } };
+        const silent = async (scope) => { try { return (await Promise.race([reviewMsalInstance.acquireTokenSilent({ scopes: [scope], account: resp.account }), new Promise((_, rj) => setTimeout(() => rj(new Error('timeout')), 12000))])).accessToken; } catch (e) { console.log('Stille token-forespørgsel gav ikke token (' + scope.slice(0, 40) + '):', String(e.errorCode || e.message || e).slice(0, 80)); return null; } };
+        console.log('Tjekker om kunden har godkendt Exchange og Teams…');
         const exoT = await silent('https://outlook.office365.com/.default');
         const teamsT = await silent('48ac35b8-9aa8-4d74-927d-1f4a14a0b239/.default');
         const exoSc = exoT ? tokenScopes(exoT) : null;
         const exoOk = !!(exoSc && exoSc.some(x => /^Exchange\.Manage/i.test(x)));
+        console.log('Godkendelse: Exchange.Manage=' + exoOk + ', Teams-token=' + !!teamsT);
         if (!exoOk || !teamsT) {
           const what = [!exoOk ? 'Exchange' : '', !teamsT ? 'Teams' : ''].filter(Boolean).join(' og ');
           logReview('TOKEN', 'review', 'Kunden har ikke godkendt appen til ' + what + ' endnu – administrator-godkendelse tilbydes');
           const consentUrl = 'https://login.microsoftonline.com/' + resp.account.tenantId + '/adminconsent?client_id=' + APP_CONFIG.clientId + '&redirect_uri=' + encodeURIComponent(window.location.origin + '/blank.html');
-          const okc = await askAdminConsent(consentUrl, 'Denne kunde har endnu ikke godkendt appen til ' + what + '.\n\nTryk Godkend, log ind som administrator hos kunden og tryk Accepter.');
+          console.log('Viser dialog: administrator-godkendelse'); const okc = await askAdminConsent(consentUrl, 'Denne kunde har endnu ikke godkendt appen til ' + what + '.\n\nTryk Godkend, log ind som administrator hos kunden og tryk Accepter.');
           if (okc) { forceFresh = true; logReview('TOKEN', 'implemented', 'Administrator-godkendelse gennemført i kundens tenant – henter nye tokens'); }
         }
       }
