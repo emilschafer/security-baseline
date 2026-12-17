@@ -24215,7 +24215,7 @@ function missingReviewScopes(tok) {
 }
 
 async function doReviewLogin() {
-  const APP_BUILD = 'Build 2026-12-17 z23 (ny Sikkerhedstjek)';
+  const APP_BUILD = 'Build 2026-12-17 z24 (review overskriver ikke vurderede kontroller)';
   console.log('Security Baseline Tracker', APP_BUILD);
   try { logReview('BUILD', 'implemented', APP_BUILD); } catch (e) {}
   try {
@@ -25737,6 +25737,8 @@ async function _applyReviewResultsInner() {
     const key = checkId;
     const prevStatus = assessments[key] && assessments[key].status;
     const prevComment = (assessments[key] && assessments[key].comment) || '';
+    // Et nyt review rører aldrig en kontrol, der allerede har en status (så manuelle vurderinger bevares)
+    if (prevStatus && prevStatus !== 'none') continue;
     // Et review må ikke overskrive en bevidst vurdering (Accepteret / Tilvalg) når kontrollen ikke er opfyldt
     let status = result.pass ? 'implemented' : 'declined';
     if (!result.pass && (prevStatus === 'accepted' || prevStatus === 'option')) status = prevStatus;
