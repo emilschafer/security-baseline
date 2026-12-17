@@ -24215,7 +24215,7 @@ function missingReviewScopes(tok) {
 }
 
 async function doReviewLogin() {
-  const APP_BUILD = 'Build 2026-12-17 z27 (licens-noter)';
+  const APP_BUILD = 'Build 2026-12-17 z28 (rapport-data kontrolleres)';
   console.log('Security Baseline Tracker', APP_BUILD);
   try { logReview('BUILD', 'implemented', APP_BUILD); } catch (e) {}
   try {
@@ -24484,13 +24484,22 @@ async function _saveReviewMeta(results) {
       if (t0.length > 110) t0 = t0.slice(0, 107).replace(/\s\S*$/, '') + '…';
       if (t0) Fx.f[id0] = t0;
     }
-    const js = JSON.stringify(Fx), parts = [];
+    window._lastFacts = { cust: reviewCustomerId, F: Fx };
+    const js = 'B64:' + btoa(unescape(encodeURIComponent(JSON.stringify(Fx)))), parts = [];
     for (let i = 0; i < js.length; i += 240) parts.push(js.slice(i, i + 240));
     const oldN = Object.keys(mine).filter(k => /^TF_\d+$/.test(k)).length;
     for (let i = 0; i < Math.max(parts.length, oldN); i++) await put('TF_' + i, parts[i] || '');
     n++;
+    // Læs tilbage og kontrollér, at data kan hentes igen
+    const chk = await getListItems(listIds.assessments); const back = {};
+    chk.filter(i => i.CustomerId === reviewCustomerId).forEach(i => { back[i.CheckSpId] = i.Comment || ''; });
+    let t = ''; for (let i = 0; i < 120 && back['TF_' + i]; i++) t += back['TF_' + i];
+    let okF = false; try { okF = JSON.parse(decodeURIComponent(escape(atob(t.slice(4))))).v === 1; } catch (e) {}
+    let okS = true; if (window._currentSecureScore) { try { okS = JSON.parse(back['SECURE_SCORE']).pct === window._currentSecureScore.pct; } catch (e) { okS = false; } }
+    console.log('Rapport-data: ' + parts.length + ' dele gemt, kontrol ved indlæsning: fakta=' + okF + ', secure score=' + okS);
+    if (!okF || !okS) throw new Error('data blev gemt, men kunne ikke læses tilbage korrekt (fakta ' + (okF ? 'ok' : 'FEJL') + ', secure score ' + (okS ? 'ok' : 'FEJL') + ')');
   }
-  if (n) { try { showToast('Secure Score og data til rapporten er gemt'); } catch (e) {} }
+  if (n) { try { showToast('✓ Secure Score og data til rapporten er gemt og kontrolleret'); } catch (e) {} }
 }
 async function runAutomatedReview() {
   document.getElementById('review-login-step').style.display = 'none';
@@ -25756,7 +25765,7 @@ async function _applyReviewResultsInner() {
         if (t0.length > 110) t0 = t0.slice(0, 107).replace(/\s\S*$/, '') + '…';
         if (t0) Fx.f[id0] = t0;
       }
-      const js = JSON.stringify(Fx); const parts = [];
+      const js = 'B64:' + btoa(unescape(encodeURIComponent(JSON.stringify(Fx)))); const parts = [];
       for (let i = 0; i < js.length; i += 240) parts.push(js.slice(i, i + 240));
       const oldN = Object.keys(assessments).filter(k => /^TF_\d+$/.test(k)).length;
       for (let i = 0; i < Math.max(parts.length, oldN); i++) {
@@ -26484,7 +26493,12 @@ function rptInfo(x) {
   };
 }
 function rptFacts() {
-  try { let t = ''; for (let i = 0; i < 80; i++) { const a = assessments['TF_' + i]; if (!a || !a.comment) break; t += a.comment; } return t ? JSON.parse(t) : null; } catch (e) { return null; }
+  try {
+    let t = ''; for (let i = 0; i < 120; i++) { const a = assessments['TF_' + i]; if (!a || !a.comment) break; t += a.comment; }
+    if (t) { if (t.indexOf('B64:') === 0) t = decodeURIComponent(escape(atob(t.slice(4)))); return JSON.parse(t); }
+  } catch (e) { console.warn('Rapport-data kunne ikke læses:', e); }
+  try { if (window._lastFacts && window._lastFacts.cust === window._rptCust) return window._lastFacts.F; } catch (e) {}
+  return null;
 }
 function rptFound(i, F, short) {
   const parts = [];
@@ -26519,6 +26533,7 @@ function rptScore() {
     let o = null;
     try { o = JSON.parse((assessments['SECURE_SCORE'] || {}).comment || 'null'); } catch (e) { o = null; }
     if (o !== null && typeof o !== 'object') o = null;
+    if ((!o || o.pct == null) && window._currentSecureScore && window._lastFacts && window._lastFacts.cust === window._rptCust) { const q = window._currentSecureScore; o = { pct: q.pct, current: q.current, max: q.max, d: new Date().toISOString().slice(0, 10) }; }
     if ((!o || o.pct == null) && window._rptScoreNew != null && !isNaN(window._rptScoreNew)) o = { pct: window._rptScoreNew, d: new Date().toISOString() };
     if (!o || o.pct == null) return null;
     const f = (o.first && o.first.length) ? o.first : null;
@@ -26810,7 +26825,7 @@ function buildSimpleReportHtml(c, kind) {
 async function exportSimpleReport(spId, kind, fmt) {
   // Hent ALTID den valgte kundes egne vurderinger (ellers bliver rapporten tom, hvis kunden ikke er åbnet)
   const prev = assessments;
-  window._rptScoreNew = null; window._rptScoreBefore = null;
+  window._rptScoreNew = null; window._rptScoreBefore = null; window._rptCust = spId;
   try {
     if (APP_CONFIG.demoMode) { assessments = demoData.assessments[spId] || {}; }
     else {
@@ -26820,6 +26835,7 @@ async function exportSimpleReport(spId, kind, fmt) {
       items.filter(i => i.CustomerId === spId && i.CheckSpId !== 'LATEST_REPORT')
         .forEach(i => { fresh[i.CheckSpId] = { spId: i.spId, status: i.Status || 'none', comment: i.Comment || '' }; });
       assessments = fresh;
+      if (kind === 'review' && !fresh['TF_0'] && !(window._lastFacts && window._lastFacts.cust === spId)) showToast('Der er ingen gemte data til rapporten for denne kunde (licenser, administratorer, Secure Score m.m.). Kør et review først.', 'error');
     }
     if (kind === 'impl') {
       let stored = null;
