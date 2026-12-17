@@ -24215,7 +24215,7 @@ function missingReviewScopes(tok) {
 }
 
 async function doReviewLogin() {
-  const APP_BUILD = 'Build 2026-12-17 z17 (godkendelsestjek med log)';
+  const APP_BUILD = 'Build 2026-12-17 z21 (kontrol-gennemgang)';
   console.log('Security Baseline Tracker', APP_BUILD);
   try { logReview('BUILD', 'implemented', APP_BUILD); } catch (e) {}
   try {
@@ -24308,7 +24308,22 @@ async function doReviewLogin() {
           logReview('TOKEN', 'review', 'Kunden har ikke godkendt appen til ' + what + ' endnu – administrator-godkendelse tilbydes');
           const consentUrl = 'https://login.microsoftonline.com/' + resp.account.tenantId + '/adminconsent?client_id=' + APP_CONFIG.clientId + '&redirect_uri=' + encodeURIComponent(window.location.origin + '/blank.html');
           console.log('Viser dialog: administrator-godkendelse'); const okc = await askAdminConsent(consentUrl, 'Denne kunde har endnu ikke godkendt appen til ' + what + '.\n\nTryk Godkend, log ind som administrator hos kunden og tryk Accepter.');
-          if (okc) { forceFresh = true; logReview('TOKEN', 'implemented', 'Administrator-godkendelse gennemført i kundens tenant – henter nye tokens'); }
+          if (okc) {
+            forceFresh = true;
+            logReview('TOKEN', 'implemented', 'Administrator-godkendelse gennemført i kundens tenant – henter nye tokens');
+            // Microsoft kan bruge op til et minut på at aktivere en ny godkendelse for Exchange: hent Exchange-tokenet igen, til Exchange.Manage er med
+            try { showToast('Godkendt – venter på at Microsoft aktiverer Exchange-rettigheden (op til 1 minut)…'); } catch (e) {}
+            let exoReady = false;
+            for (let k = 0; k < 13 && !exoReady; k++) {
+              let t2 = null;
+              try { t2 = (await reviewMsalInstance.acquireTokenSilent({ scopes: ['https://outlook.office365.com/.default'], account: resp.account, forceRefresh: true })).accessToken; } catch (e) {}
+              const sc3 = t2 ? tokenScopes(t2) : null;
+              console.log('Exchange-token efter godkendelse, forsøg ' + (k + 1) + ':', sc3 ? sc3.join(' ') : 'intet token');
+              if (sc3 && sc3.some(x => /^Exchange\.Manage/i.test(x))) { exoReady = true; break; }
+              await new Promise(r => setTimeout(r, 5000));
+            }
+            if (!exoReady) { logReview('TOKEN', 'review', 'Exchange.Manage er stadig ikke aktiv i kundens tenant efter godkendelse'); try { showToast('Exchange-rettigheden er endnu ikke aktiv hos kunden – Exchange-kontrollerne kan mangle. Kør review igen om lidt.', 'error'); } catch (e) {} }
+          } else { console.log('Administrator-godkendelse blev sprunget over'); }
         }
       }
       const wanted = [['Exchange', 'https://outlook.office365.com/.default', '_delExoToken'], ['Teams', '48ac35b8-9aa8-4d74-927d-1f4a14a0b239/.default', '_delTeamsToken']];
@@ -24533,10 +24548,41 @@ async function runAutomatedReview() {
     callReviewGraphBeta('/teamwork/teamsAppSettings').catch(() => null)
   ]);
 
-  const gaRole = await callReviewGraph(`/directoryRoles?$filter=displayName eq 'Global Administrator'`);
-  const gaRoleId = gaRole?.value?.[0]?.id;
-  const gaMembers = gaRoleId ? await callReviewGraph(`/directoryRoles/${gaRoleId}/members?$select=id,userPrincipalName,onPremisesSyncEnabled`) : null;
-  const gaCount = gaMembers?.value?.length || 0;
+  // Global administratorer: aktive tildelinger + berettigede (PIM) + medlemmer af grupper med rollen, kun brugere, hver bruger talt én gang
+  let gaMembers = null, gaCount = 0, gaInfo = '';
+  try {
+    const GA_TPL = '62e90394-69f5-4237-9190-012177145e10';
+    const actR = await callReviewGraph(`/roleManagement/directory/roleAssignments?$filter=roleDefinitionId eq '${GA_TPL}'&$expand=principal`);
+    const eligR = await callReviewGraph(`/roleManagement/directory/roleEligibilitySchedules?$filter=roleDefinitionId eq '${GA_TPL}'&$expand=principal`);
+    if (actR && Array.isArray(actR.value)) {
+      const users = new Map(); let nAct = 0, nElig = 0, nGrp = 0, nSp = 0;
+      const addP = async (pr, kind) => {
+        if (!pr) return;
+        const t = String(pr['@odata.type'] || '');
+        if (/user$/i.test(t)) {
+          if (!users.has(pr.id)) { users.set(pr.id, { id: pr.id, userPrincipalName: pr.userPrincipalName || '' }); if (kind === 'a') nAct++; else nElig++; }
+        } else if (/group$/i.test(t)) {
+          const gm = await callReviewGraph(`/groups/${pr.id}/transitiveMembers/microsoft.graph.user?$select=id,userPrincipalName&$top=200`);
+          for (const u of (gm && gm.value) || []) if (!users.has(u.id)) { users.set(u.id, { id: u.id, userPrincipalName: u.userPrincipalName || '' }); nGrp++; }
+        } else if (/servicePrincipal$/i.test(t)) { nSp++; }
+      };
+      for (const a of actR.value) await addP(a.principal, 'a');
+      for (const e of ((eligR && eligR.value) || [])) await addP(e.principal, 'e');
+      for (const u of Array.from(users.values()).slice(0, 40)) {
+        const d = await callReviewGraph(`/users/${u.id}?$select=id,userPrincipalName,onPremisesSyncEnabled`);
+        if (d) { u.userPrincipalName = d.userPrincipalName || u.userPrincipalName; u.onPremisesSyncEnabled = d.onPremisesSyncEnabled; }
+      }
+      gaMembers = { value: Array.from(users.values()) };
+      gaCount = gaMembers.value.length;
+      gaInfo = ' [aktive: ' + nAct + ', kun berettigede (PIM): ' + nElig + ', via grupper: ' + nGrp + (nSp ? ', apps: ' + nSp + ' (ikke talt med)' : '') + ']';
+    }
+  } catch (ge) { console.warn('Global admin-optælling fejlede, bruger den gamle metode:', ge); gaMembers = null; }
+  if (!gaMembers) {
+    const gaRole = await callReviewGraph(`/directoryRoles?$filter=displayName eq 'Global Administrator'`);
+    const gaRoleId = gaRole?.value?.[0]?.id;
+    gaMembers = gaRoleId ? await callReviewGraph(`/directoryRoles/${gaRoleId}/members?$select=id,userPrincipalName,onPremisesSyncEnabled`) : null;
+    gaCount = gaMembers?.value?.length || 0;
+  }
 
   // Vent på Exchange/Teams-resultaterne, før kontrollerne gennemgås (ellers står de som manuelle)
   try { showToast('Henter Exchange/Teams-resultater – det kan tage op til et minut…'); } catch (e) {}
@@ -24558,11 +24604,11 @@ async function runAutomatedReview() {
       }
       else if (c.check_id === '1.1.2') {
         pass = gaCount >= 2;
-        detail = `${gaCount} Global Admins - verificer at 2 er break-glass konti`;
+        detail = `${gaCount} Global Admins - verificer at 2 er break-glass konti${gaInfo}`;
       }
       else if (c.check_id === '1.1.3') {
         pass = gaCount >= 2 && gaCount <= 4;
-        detail = `${gaCount} Global Admins (anbefalet: 2-4)`;
+        detail = `${gaCount} Global Admins (anbefalet: 2-4)${gaInfo}`;
       }
       else if (c.check_id === '1.1.4') {
         const adminIds = new Set((gaMembers?.value || []).map(u => u.id));
@@ -24598,14 +24644,12 @@ async function runAutomatedReview() {
       else if (c.check_id === '1.3.1') {
         try {
           const domains = await callReviewGraph('/domains?$select=passwordValidityPeriodInDays,id');
-          const neverExpire = domains?.value?.every(d =>
-            d.passwordValidityPeriodInDays === 2147483647 ||
-            d.passwordValidityPeriodInDays === null ||
-            d.passwordValidityPeriodInDays === 0
-          );
-          const orgPwdPolicy = orgData?.value?.[0]?.passwordPolicies || '';
-          pass = neverExpire || orgPwdPolicy.includes('DisablePasswordExpiration');
-          detail = pass ? 'Password udløb deaktiveret (never expire)' : 'Password udløb er aktiveret';
+          const doms = (domains?.value || []);
+          const neverExpire = doms.length > 0 && doms.every(d => d.passwordValidityPeriodInDays === 2147483647);
+          const periods = doms.map(d => d.passwordValidityPeriodInDays).filter(v => v !== 2147483647);
+          if (neverExpire) { pass = true; detail = 'Password udløb deaktiveret (udløber aldrig) på alle domæner'; }
+          else if (periods.some(v => typeof v === 'number' && v > 0 && v < 2147483647)) { pass = false; detail = 'Password udløber efter ' + periods.filter(v => typeof v === 'number' && v > 0).join('/') + ' dage'; }
+          else { pass = null; detail = 'Udløbstid for password kunne ikke aflæses sikkert – verificer i M365 Admin Center > Settings > Security & privacy > Password expiration policy'; }
         } catch(e) {
           pass = null;
           detail = 'Verificer i M365 Admin Center > Settings > Security & privacy > Password expiration policy';
@@ -24613,17 +24657,28 @@ async function runAutomatedReview() {
       }
       else if (c.check_id === '1.3.2') {
         const timeout = await callReviewGraph('/policies/activityBasedTimeoutPolicies');
-        pass = (timeout?.value?.length || 0) > 0;
-        detail = pass ? 'Activity-based timeout policy konfigureret' : 'Ingen timeout policy fundet';
+        const pols = timeout?.value || [];
+        let minHours = null;
+        for (const pl of pols) {
+          try {
+            const def = JSON.parse((pl.definition || [])[0] || '{}');
+            for (const ap of (def.ActivityBasedTimeoutPolicy?.ApplicationPolicies || [])) {
+              const m = String(ap.WebSessionIdleTimeout || '').match(/^(\d+):(\d+):(\d+)$/);
+              if (m) { const h = (+m[1]) + (+m[2]) / 60; if (minHours === null || h < minHours) minHours = h; }
+            }
+          } catch (e) {}
+        }
+        if (minHours !== null) { pass = minHours <= 3; detail = 'Inaktiv session logges ud efter ' + (Math.round(minHours * 10) / 10) + ' timer (krav: højst 3)'; }
+        else { pass = null; detail = pols.length ? 'Timeout-politik findes, men tiden kunne ikke aflæses – vurder manuelt' : 'Ingen timeout-politik fundet. Kan i stedet være sat med Conditional Access (session-kontrol) – vurder manuelt'; }
       }
       else if (c.check_id === '1.3.3') {
         detail = 'Kræver Exchange Online PowerShell - verificer ekstern kalenderdeling';
         pass = null;
       }
       else if (c.check_id === '1.3.4') {
-        const allowed = authPolicy?.defaultUserRolePermissions?.allowedToCreateApps;
-        pass = allowed === false;
-        detail = pass ? 'Brugere kan ikke oprette app registrations' : 'Brugere kan oprette app registrations';
+        // "User owned apps and services" er en indstilling i M365 Admin Center (Org settings) og kan ikke aflæses via Graph
+        pass = null;
+        detail = 'Verificer i M365 Admin Center > Settings > Org settings > User owned apps and services (kan ikke aflæses automatisk)';
       }
       else if (c.check_id === '1.3.5') {
         detail = 'Verificer i M365 Admin Center > Settings > Microsoft Forms';
@@ -24825,8 +24880,10 @@ async function runAutomatedReview() {
       else if (c.check_id === '4.1') {
         const complianceSettings = await callReviewGraph('/deviceManagement/settings').catch(() => null);
         if (complianceSettings) {
-          pass = complianceSettings.deviceComplianceCheckinThresholdDays !== null;
-          detail = pass ? 'Compliance indstillinger konfigureret' : 'Verificer compliance policy i Intune';
+          if (typeof complianceSettings.secureByDefault === 'boolean') {
+            pass = complianceSettings.secureByDefault === true;
+            detail = pass ? 'Enheder uden compliance-politik markeres som ikke-kompatible' : 'Enheder uden compliance-politik markeres som kompatible (secureByDefault er slået fra)';
+          } else { pass = null; detail = 'Indstillingen kunne ikke aflæses – verificer i Intune > Devices > Compliance > Compliance policy settings'; }
         } else {
           pass = null;
           detail = 'Kræver Intune licens - verificer i Intune admin center';
@@ -24910,17 +24967,23 @@ async function runAutomatedReview() {
         pass = null;
       }
       else if (c.check_id === '5.1.3.4') {
-        const allowed = authPolicy?.defaultUserRolePermissions?.allowedToCreateGroups;
-        pass = allowed === false;
-        detail = pass ? 'Brugere kan ikke oprette M365 grupper' : 'Brugere kan oprette M365 grupper';
+        // Oprettelse af M365-grupper styres af mappeindstillingen Group.Unified (EnableGroupCreation)
+        const gs = await callReviewGraph('/groupSettings').catch(() => null);
+        if (gs && Array.isArray(gs.value)) {
+          const uni = gs.value.find(x => x.displayName === 'Group.Unified');
+          const en = uni?.values?.find(x => x.name === 'EnableGroupCreation')?.value;
+          pass = String(en).toLowerCase() === 'false';
+          detail = pass ? 'Brugere kan ikke oprette M365-grupper selv' : (uni ? 'Brugere kan oprette M365-grupper (EnableGroupCreation er ikke slået fra)' : 'Ingen begrænsning sat – alle brugere kan oprette M365-grupper');
+        } else { pass = null; detail = 'Kunne ikke læse gruppeindstillinger – vurder manuelt i Entra > Groups > General'; }
       }
       else if (c.check_id === '5.1.4.1') {
         const deviceSettings = await callReviewGraph('/policies/deviceRegistrationPolicy').catch(() => null);
         if (deviceSettings) {
-          const restricted = deviceSettings.azureAdJoin?.allowedToJoin?.odataType?.includes('No') || 
-                             deviceSettings.azureAdJoin?.isAdminConfigurable === true;
-          pass = restricted;
-          detail = restricted ? 'Device join er begrænset' : 'Alle brugere kan joine enheder til Entra';
+          const ty = String(deviceSettings.azureADJoin?.allowedToJoin?.['@odata.type'] || '');
+          if (ty) {
+            pass = !/allDeviceRegistrationMembership/i.test(ty);
+            detail = pass ? (/no/i.test(ty) ? 'Ingen brugere må joine enheder til Entra' : 'Kun udvalgte brugere/grupper må joine enheder til Entra') : 'Alle brugere kan joine enheder til Entra';
+          } else { pass = null; detail = 'Kunne ikke aflæse device join – verificer i Entra > Devices > Device settings'; }
         } else {
           pass = null;
           detail = 'Verificer device join indstillinger i Entra > Devices';
@@ -24939,8 +25002,9 @@ async function runAutomatedReview() {
       }
       else if (c.check_id === '5.1.4.3') {
         const deviceSettings = await callReviewGraph('/policies/deviceRegistrationPolicy').catch(() => null);
-        pass = deviceSettings?.localAdminPassword?.isEnabled !== true;
-        detail = pass ? 'GA tilføjes ikke som lokal admin ved Entra join' : 'GA tilføjes som lokal admin';
+        const egA = deviceSettings?.azureADJoin?.localAdmins?.enableGlobalAdmins;
+        if (typeof egA === 'boolean') { pass = egA === false; detail = pass ? 'Global Administrator tilføjes ikke som lokal administrator ved Entra join' : 'Global Administrator tilføjes automatisk som lokal administrator ved Entra join'; }
+        else { pass = null; detail = 'Kunne ikke aflæse indstillingen – verificer i Entra > Devices > Device settings > Global administrator role is added as local administrator'; }
       }
       else if (c.check_id === '5.1.4.4') {
         detail = 'Verificer lokal admin assignment i Entra > Devices > Device settings';
@@ -24956,9 +25020,12 @@ async function runAutomatedReview() {
         pass = null;
       }
       else if (c.check_id === '5.1.5.1') {
-        const consentPolicy = authPolicy?.permissionGrantPolicies;
-        pass = consentPolicy !== null && !consentPolicy?.includes('microsoft-user-default-legacy');
-        detail = pass ? 'Bruger consent er begrænset' : 'Brugere kan give apps adgang til company data';
+        const pg = authPolicy?.defaultUserRolePermissions?.permissionGrantPoliciesAssigned;
+        if (Array.isArray(pg)) {
+          const selfGrants = pg.filter(x => /^ManagePermissionGrantsForSelf\./i.test(x));
+          pass = selfGrants.length === 0;
+          detail = pass ? 'Brugere kan ikke selv give apps samtykke' : 'Brugere kan selv give apps samtykke (' + selfGrants.map(x => x.replace(/^ManagePermissionGrantsForSelf\./i, '')).join(', ') + ')';
+        } else { pass = null; detail = 'Samtykkeindstillingen kunne ikke aflæses – verificer i Entra > Enterprise apps > Consent and permissions'; }
       }
       else if (c.check_id === '5.1.5.2') {
         const adminConsent = await callReviewGraph('/policies/adminConsentRequestPolicy').catch(() => null);
@@ -24974,22 +25041,21 @@ async function runAutomatedReview() {
         pass = null;
       }
       else if (c.check_id === '5.1.6.1') {
-        const extSettings = await callReviewGraph('/policies/crossTenantAccessPolicy/default').catch(() => null);
-        pass = extSettings?.b2bCollaborationInbound?.usersAndGroups?.accessType === 'blocked' || 
-               extSettings?.invitationRedemptionIdentityProviderConfiguration !== null;
-        detail = 'Verificer tilladt domæner for gæste-invitationer i Entra > External Identities';
+        // Listen over tilladte/blokerede domæner for invitationer kan ikke aflæses sikkert via Graph
+        pass = null;
+        detail = 'Verificer tilladte domæner for gæste-invitationer i Entra > External Identities > External collaboration settings';
       }
       else if (c.check_id === '5.1.6.2') {
         const extSettings = await callReviewGraph('/policies/authorizationPolicy').catch(() => null);
         const guestAccess = extSettings?.guestUserRoleId;
         // Restricted guest: 2af84b1e-32c8-42b7-82bc-daa82404023b
-        pass = guestAccess === '2af84b1e-32c8-42b7-82bc-daa82404023b' || guestAccess === '10dae51f-b6af-4016-8d66-8c2a99b929b3';
-        detail = pass ? 'Gæste adgang er begrænset' : 'Gæste adgang er ikke begrænset';
+        pass = guestAccess === '2af84b1e-32c8-42b7-82bc-daa82404023b';
+        detail = pass ? 'Gæster har mest begrænset adgang (restricted)' : (guestAccess === '10dae51f-b6af-4016-8d66-8c2a99b929b3' ? 'Gæster har standardadgang (limited) – CIS kræver mest begrænset (restricted)' : 'Gæster har samme adgang som medlemmer');
       }
       else if (c.check_id === '5.1.6.3') {
         const extSettings = authPolicy;
         const allowedToInvite = extSettings?.allowInvitesFrom;
-        pass = allowedToInvite === 'adminsAndGuestInviters' || allowedToInvite === 'adminsGuestInvitersAndAllMembers' === false;
+        pass = allowedToInvite === 'adminsAndGuestInviters' || allowedToInvite === 'none';
         detail = `Gæste-invitationer tilladt fra: ${allowedToInvite || 'alle'}`;
       }
       else if (c.check_id === '5.1.8.1') {
@@ -24998,8 +25064,8 @@ async function runAutomatedReview() {
         if (syncEnabled === true) {
           // Check if password hash sync is enabled
           const syncData = await callReviewGraph('/organization?$select=onPremisesLastSyncDateTime').catch(() => null);
-          pass = true;
-          detail = 'On-premises sync er aktiveret - verificer password hash sync i Entra Connect';
+          pass = null;
+          detail = 'On-premises sync er aktiveret – verificer password hash sync i Entra Connect (kan ikke aflæses automatisk)';
         } else {
           pass = null;
           detail = 'Cloud-only tenant - password hash sync ikke relevant';
@@ -25044,8 +25110,9 @@ async function runAutomatedReview() {
       else if (c.check_id === '5.2.3.1') {
         const authMethods = await callReviewGraph('/policies/authenticationMethodsPolicy');
         const authenticator = authMethods?.authenticationMethodConfigurations?.find(m => m.id === 'MicrosoftAuthenticator');
-        pass = authenticator?.state === 'enabled' && authenticator?.featureSettings?.numberMatchingRequiredState?.state === 'enabled';
-        detail = pass ? 'Microsoft Authenticator number matching aktiveret' : 'Verificer Authenticator indstillinger';
+        const nm = authenticator?.featureSettings?.numberMatchingRequiredState?.state;
+        pass = authenticator?.state === 'enabled' ? (nm === 'enabled' || nm === 'default') : null;
+        detail = authenticator?.state !== 'enabled' ? 'Microsoft Authenticator er ikke aktiveret som metode – vurder manuelt' : (pass ? 'Number matching er slået til' : 'Number matching er slået fra (' + (nm || 'ukendt') + ')');
       }
       else if (c.check_id === '5.2.3.2') {
         const st = await callReviewGraph('/groupSettings').catch(() => null);
@@ -25072,7 +25139,7 @@ async function runAutomatedReview() {
       }
       else if (c.check_id === '5.2.3.5') {
         const authMethods = await callReviewGraph('/policies/authenticationMethodsPolicy');
-        const weakMethods = ['Sms', 'Voice', 'Email'];
+        const weakMethods = ['Sms', 'Voice'];
         const enabledWeak = authMethods?.authenticationMethodConfigurations?.filter(
           m => weakMethods.includes(m.id) && m.state === 'enabled'
         ) || [];
@@ -25081,8 +25148,9 @@ async function runAutomatedReview() {
       }
       else if (c.check_id === '5.2.3.6') {
         const authMethods = await callReviewGraph('/policies/authenticationMethodsPolicy');
-        pass = authMethods?.registrationEnforcement?.authenticationStrengthEnforcement?.excludeTargets?.length === 0;
-        detail = 'Verificer system-preferred MFA i Authentication methods > Settings';
+        const sp = authMethods?.systemCredentialPreferences?.state;
+        if (sp) { pass = sp === 'enabled' || sp === 'default'; detail = pass ? 'System-preferred MFA er slået til (' + sp + ')' : 'System-preferred MFA er slået fra'; }
+        else { pass = null; detail = 'Kunne ikke aflæse – verificer system-preferred MFA i Entra > Authentication methods > Settings'; }
       }
       else if (c.check_id === '5.2.3.7') {
         const authMethods = await callReviewGraph('/policies/authenticationMethodsPolicy');
@@ -25119,8 +25187,8 @@ async function runAutomatedReview() {
               pass = null;
               detail = 'Verificer i Entra > Password reset > Authentication methods > Number required = 2';
             } else if (c.check_id === '5.2.4.3') {
-              pass = reg?.state === 'enabled';
-              detail = pass ? 'MFA registrering kampagne aktiveret' : 'Verificer SSPR registrering i Entra > Password reset';
+              pass = null;
+              detail = 'Verificer i Entra > Password reset > Registration (kan ikke aflæses automatisk)';
             } else if (c.check_id === '5.2.4.4') {
               pass = null;
               detail = 'Verificer i Entra > Password reset > Notifications > Notify users = Yes';
@@ -25311,29 +25379,34 @@ async function runAutomatedReview() {
       else if (c.check_id === '7.2.3') {
         if (spSettings) {
           const cap = spSettings.sharingCapability;
-          pass = cap === 'disabled' || cap === 'existingExternalUserSharingOnly';
-          detail = `SharePoint deling: ${cap}`;
+          pass = cap !== 'externalUserAndGuestSharing';
+          detail = `SharePoint deling: ${cap}` + (pass ? '' : ' (alle, også anonyme, må få adgang)');
         } else { pass = null; detail = 'SharePoint settings ikke tilgængelige'; }
       }
       else if (c.check_id === '7.2.4') {
         if (spSettings) {
-          const cap = spSettings.oneDriveSharingCapability || spSettings.sharingCapability;
-          pass = cap === 'disabled' || cap === 'existingExternalUserSharingOnly';
-          detail = `OneDrive deling: ${cap}`;
+          const cap = spSettings.oneDriveSharingCapability;
+          if (cap) { pass = cap !== 'externalUserAndGuestSharing'; detail = `OneDrive deling: ${cap}`; }
+          else { pass = null; detail = 'OneDrive-deling kan ikke aflæses separat via Graph – verificer i SharePoint admin center > Policies > Sharing'; }
         } else { pass = null; detail = 'SharePoint settings ikke tilgængelige'; }
       }
       else if (c.check_id === '7.2.5') {
-        pass = spSettings?.preventExternalUsersFromResharing === true;
-        detail = pass ? 'Gæster kan ikke dele items de ikke ejer' : 'Gæster kan dele items de ikke ejer';
+        if (spSettings && typeof spSettings.isResharingByExternalUsersEnabled === 'boolean') {
+          pass = spSettings.isResharingByExternalUsersEnabled === false;
+          detail = pass ? 'Gæster kan ikke dele items, de ikke ejer' : 'Gæster kan dele items, de ikke ejer';
+        } else { pass = null; detail = 'SharePoint settings ikke tilgængelige – verificer i SharePoint admin center > Policies > Sharing'; }
       }
       else if (c.check_id === '7.2.6') {
-        pass = spSettings?.isResharingByExternalUsersEnabled === false;
-        detail = pass ? 'Ekstern resharing deaktiveret' : 'Ekstern resharing aktiveret';
+        if (spSettings) {
+          const mode = spSettings.sharingDomainRestrictionMode;
+          pass = spSettings.sharingCapability === 'disabled' || mode === 'allowList';
+          detail = pass ? (spSettings.sharingCapability === 'disabled' ? 'Ekstern deling er slået fra' : 'Ekstern deling er begrænset til udvalgte domæner') : 'Ekstern deling er ikke begrænset til udvalgte domæner (domænebegrænsning: ' + (mode || 'ingen') + ')';
+        } else { pass = null; detail = 'SharePoint settings ikke tilgængelige'; }
       }
       else if (c.check_id === '7.2.7') {
-        const linkType = spSettings?.defaultSharingLinkType;
-        pass = linkType === 'direct' || linkType === 'none';
-        detail = `Standard link type: ${linkType || 'ikke sat'}`;
+        // Standard-linktype kan ikke aflæses via Graph
+        pass = null;
+        detail = 'Verificer standard-linktype i SharePoint admin center > Policies > Sharing (kan ikke aflæses automatisk)';
       }
       else if (c.check_id === '7.2.8') {
         detail = 'Verificer ekstern deling sikkerhedsgruppe i SharePoint admin center';
@@ -25348,9 +25421,9 @@ async function runAutomatedReview() {
         pass = null;
       }
       else if (c.check_id === '7.2.11') {
-        const perm = spSettings?.defaultLinkPermission;
-        pass = perm === 'view';
-        detail = `Standard link tilladelse: ${perm || 'ikke sat'} (bør være 'view')`;
+        // Standard-linktilladelse kan ikke aflæses via Graph
+        pass = null;
+        detail = 'Verificer standard-linktilladelse (View) i SharePoint admin center > Policies > Sharing (kan ikke aflæses automatisk)';
       }
       else if (c.check_id === '7.3.1') {
         detail = 'Verificer inficerede fil downloads i SharePoint admin center > Settings';
@@ -25483,11 +25556,38 @@ function showReviewResults(results) {
 }
 
 async function applyReviewResults() {
+  // Kun én gemning ad gangen: flere klik må ikke starte flere kørsler (ellers opstår dobbelte poster i listen)
+  if (window._applyingReview) { showToast('Gemmer allerede – vent et øjeblik…'); return; }
+  if (!window._reviewResults) return;
+  window._applyingReview = true;
+  const btn = document.querySelector('button[onclick="applyReviewResults()"]');
+  const btnTxt = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = 'Gemmer…'; }
+  try {
+    // Sørg for en gyldig session til SharePoint nu, mens klikket stadig tæller som en brugerhandling (så popup ikke blokeres)
+    try { accessToken = null; await getToken(); }
+    catch (ae) {
+      showToast('Kunne ikke logge ind til SharePoint: ' + String(ae.errorMessage || ae.message || ae).slice(0, 150) + '. Tillad popup-vinduer og tryk igen. Der er ikke gemt noget.', 'error');
+      return;
+    }
+    await _applyReviewResultsInner();
+  } catch (e) {
+    console.error('Gem resultater fejlede:', e);
+    showToast('Gem resultater fejlede: ' + String(e.message || e).slice(0, 150), 'error');
+  } finally {
+    window._applyingReview = false;
+    const b2 = document.querySelector('button[onclick="applyReviewResults()"]');
+    if (b2) { b2.disabled = false; b2.textContent = btnTxt || b2.textContent; }
+  }
+}
+async function _applyReviewResultsInner() {
   const results = window._reviewResults;
   if (!results) return;
 
   showToast('Gemmer resultater...');
   let saved = 0;
+  let failed = 0;
+  let prog = 0;
 
   // Save Secure Score if available
   if (window._currentSecureScore) {
@@ -25516,6 +25616,7 @@ async function applyReviewResults() {
   }
 
   for (const [checkId, result] of Object.entries(results)) {
+    try { const pb = document.querySelector('button[onclick="applyReviewResults()"]'); if (pb) pb.textContent = 'Gemmer… ' + (++prog) + '/' + Object.keys(results).length; } catch (e) {}
     if (result.pass === null) {
       // Ikke vurderet automatisk. Licens-mangler skrives som note, status ændres ikke.
       if (!result.noteOnly) continue;
@@ -25527,7 +25628,7 @@ async function applyReviewResults() {
         if (assessments[checkId].spId) await updateItem(listIds.assessments, assessments[checkId].spId, nd);
         else { const nr = await createItem(listIds.assessments, nd); if (nr?.id) assessments[checkId].spId = nr.id; }
         saved++;
-      } catch (e) { console.warn('Kunne ikke gemme note', checkId, e.message); }
+      } catch (e) { failed++; console.warn('Kunne ikke gemme note', checkId, e.message); }
       continue;
     }
 
@@ -25563,14 +25664,20 @@ async function applyReviewResults() {
       }
       saved++;
     } catch(e) {
+      failed++;
       console.warn('Kunne ikke gemme', checkId, e.message);
     }
   }
 
+  if (failed > 0 && saved === 0) {
+    // Intet blev gemt: hold vinduet åbent, så resultaterne ikke går tabt
+    showToast('Ingen resultater blev gemt (' + failed + ' fejl) – tjek forbindelsen og tryk Anvend igen.', 'error');
+    return;
+  }
   closeReview();
   renderChecklist();
   renderDashboard();
-  showToast(`✅ ${saved} resultater gemt for ${reviewCustomerName}`, 'success');
+  showToast(failed ? `⚠ ${saved} resultater gemt, ${failed} kunne ikke gemmes for ${reviewCustomerName}` : `✅ ${saved} resultater gemt for ${reviewCustomerName}`, failed ? 'error' : 'success');
 }
 // ══ END AUTOMATED REVIEW ══════════════════════════════════════
 
