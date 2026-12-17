@@ -637,6 +637,7 @@ body { font-family: 'DM Sans', system-ui, sans-serif; background: var(--bg); col
 .tag { font-size: 10px; font-weight: 600; padding: 2px 8px; border-radius: 99px; letter-spacing: .03em; }
 .tag-e3 { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
 .tag-e5 { background: #f5f3ff; color: #6d28d9; border: 1px solid #ddd6fe; }
+.tag-cipp { background: #E8F0FE; color: #1D4ED8; border: 1px solid #BFD3FB; font-weight: 700; }
 .tag-auto { background: var(--green-bg); color: var(--green); border: 1px solid var(--green-border); }
 .tag-manual { background: var(--amber-bg); color: var(--amber); border: 1px solid var(--amber-border); }
 .badge-risk-critical { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
@@ -24158,6 +24159,21 @@ function closeReview() {
 
 const REVIEW_REQUIRED_SCOPES = ['Directory.Read.All','Policy.Read.All','Group.Read.All','AccessReview.Read.All','SecurityEvents.Read.All','RoleManagement.Read.Directory','RoleManagementPolicy.Read.Directory','SharePointTenantSettings.Read.All','DeviceManagementServiceConfig.Read.All','TeamworkAppSettings.Read.All'];
 
+// Egen dialog i stedet for confirm(): confirm() bliver blokeret af browseren, hvis siden ikke er den aktive fane (fx efter et login-popup),
+// og så blev Exchange/Teams-godkendelsen tavst afvist. Knappen giver også det klik, popup-vinduet skal bruge.
+function askConsent(msg) {
+  return new Promise(res => {
+    const o = document.createElement('div');
+    o.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:100000;display:flex;align-items:center;justify-content:center';
+    const b = document.createElement('div');
+    b.style.cssText = 'background:#fff;color:#111;max-width:480px;border-radius:10px;padding:22px;font:14px/1.5 system-ui,sans-serif;box-shadow:0 10px 40px rgba(0,0,0,.3)';
+    const t = document.createElement('div'); t.style.cssText = 'white-space:pre-line;margin-bottom:18px'; t.textContent = msg;
+    const r = document.createElement('div'); r.style.textAlign = 'right';
+    const mk = (txt, primary, val) => { const x = document.createElement('button'); x.textContent = txt; x.style.cssText = 'margin-left:8px;padding:8px 16px;border-radius:6px;cursor:pointer;font-size:14px;border:1px solid ' + (primary ? '#1F3864' : '#bbb') + ';background:' + (primary ? '#1F3864' : '#fff') + ';color:' + (primary ? '#fff' : '#111'); x.onclick = () => { o.remove(); res(val); }; return x; };
+    r.appendChild(mk('Spring over', false, false)); r.appendChild(mk('Godkend', true, true));
+    b.appendChild(t); b.appendChild(r); o.appendChild(b); document.body.appendChild(o);
+  });
+}
 function tokenScopes(tok) {
   try {
     const p = JSON.parse(atob(tok.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
@@ -24171,7 +24187,7 @@ function missingReviewScopes(tok) {
 }
 
 async function doReviewLogin() {
-  const APP_BUILD = 'Build 2026-11-24 z7 (uden aftalt/fremover)';
+  const APP_BUILD = 'Build 2026-12-17 z9 (godkendelsesdialog)';
   console.log('Security Baseline Tracker', APP_BUILD);
   try { logReview('BUILD', 'implemented', APP_BUILD); } catch (e) {}
   try {
@@ -24206,7 +24222,7 @@ async function doReviewLogin() {
     // Tjek hvilke rettigheder kundens tenant faktisk har godkendt, og bed om samtykke hvis noget mangler
     let missing = missingReviewScopes(resp.accessToken);
     if (missing.length) {
-      const ok = confirm('Appen mangler godkendelse i kundens tenant (' + resp.account.tenantId + ') til:\n\n' + missing.join('\n') + '\n\nTryk OK for at bede om samtykke nu. Log ind som administrator hos kunden og sæt flueben i "Samtykke på vegne af din organisation".');
+      const ok = await askConsent('Appen mangler godkendelse i kundens tenant (' + resp.account.tenantId + ') til:\n\n' + missing.join('\n') + '\n\nTryk Godkend for at bede om samtykke nu. Log ind som administrator hos kunden og sæt flueben i "Samtykke på vegne af din organisation".');
       if (ok) {
         resp = await reviewMsalInstance.loginPopup({
           scopes: ['https://graph.microsoft.com/.default'],
@@ -24243,7 +24259,7 @@ async function doReviewLogin() {
           const sm = String(se.errorCode || '') + ' ' + String(se.name || '') + ' ' + String(se.errorMessage || se.message || se);
           if (!/interaction_required|consent_required|login_required|InteractionRequired|AADSTS65001|AADSTS50076|AADSTS50079/i.test(sm)) throw se;
         }
-        if (!confirm('For at tjekke ' + navn + ' skal kundens administrator godkende adgang én gang.\n\nTryk OK og godkend i vinduet, der åbner.')) {
+        if (!(await askConsent('For at tjekke ' + navn + ' skal kundens administrator godkende adgang én gang.\n\nTryk Godkend og log ind i vinduet, der åbner.'))) {
           throw new Error('Godkendelse til ' + navn + ' blev afbrudt');
         }
         return (await reviewMsalInstance.acquireTokenPopup({ scopes: [scope], account: resp.account })).accessToken;
@@ -24255,8 +24271,15 @@ async function doReviewLogin() {
           let tsc = tokenScopes(tok);
           // Kunden har måske kun godkendt andre Exchange-rettigheder (fx Group.Read.All) – bed specifikt om Exchange.Manage
           if (navn === 'Exchange' && tsc && !tsc.some(x => /^Exchange\.Manage/i.test(x))) {
-            if (confirm('For at tjekke Exchange mangler der en godkendelse hos kunden (Exchange.Manage).\n\nTryk OK og godkend i vinduet, der åbner.')) {
-              tok = (await reviewMsalInstance.acquireTokenPopup({ scopes: ['https://outlook.office365.com/Exchange.Manage'], account: resp.account, prompt: 'consent' })).accessToken;
+            if (await askConsent('For at tjekke Exchange mangler der en godkendelse hos kunden (Exchange.Manage).\n\nTryk Godkend og log ind i vinduet, der åbner.')) {
+              try {
+                tok = (await reviewMsalInstance.acquireTokenPopup({ scopes: ['https://outlook.office365.com/Exchange.Manage'], account: resp.account, prompt: 'consent' })).accessToken;
+              } catch (ex1) {
+                // Scope-navnet kan ikke slås op: bed i stedet om alle Exchange-rettigheder, appen har i sin registrering
+                if (!/AADSTS650053|AADSTS650052|AADSTS70011|invalid_scope/i.test(String(ex1.errorMessage || ex1.message || ex1))) throw ex1;
+                console.warn('Exchange.Manage kunne ikke slås op, prøver .default med samtykke:', ex1.errorMessage || ex1.message);
+                tok = (await reviewMsalInstance.acquireTokenPopup({ scopes: ['https://outlook.office365.com/.default'], account: resp.account, prompt: 'consent' })).accessToken;
+              }
               tsc = tokenScopes(tok);
               console.log('Exchange-token (efter consent) scopes:', tsc ? tsc.join(' ') : '(ukendt)');
             }
@@ -25989,6 +26012,7 @@ function areaOfCheck(c) {
   return 6;
 }
 function customerLevel(c) { return c && c.lvl === 'SMB' ? 'SMB' : 'ENT'; }
+const CIPP_CHECK_IDS = new Set(["1.2.1", "1.2.2", "1.3.1", "1.3.2", "1.3.3", "1.3.5", "1.3.6", "1.3.7", "1.3.9", "2.1.1", "2.1.2", "2.1.3", "2.1.4", "2.1.5", "2.1.6", "2.1.7", "2.1.9", "2.1.11", "2.1.12", "2.1.13", "2.1.15", "2.4.4", "3.1.1", "4.1", "4.2", "5.1.2.2", "5.1.2.3", "5.1.3.1", "5.1.4.1", "5.1.4.2", "5.1.4.3", "5.1.4.4", "5.1.4.6", "5.1.5.1", "5.1.5.2", "5.1.5.3", "5.1.5.4", "5.1.5.5", "5.1.5.6", "5.1.6.1", "5.2.2.1", "5.2.2.2", "5.2.2.4", "5.2.2.5", "5.2.2.8", "5.2.2.9", "5.2.2.10", "5.2.2.11", "5.2.2.12", "5.2.3.2", "5.2.3.5", "5.2.3.6", "5.2.3.7", "5.2.3.8", "5.2.3.9", "5.2.3.10", "6.1.1", "6.1.2", "6.1.3", "6.2.1", "6.2.3", "6.3.1", "6.5.2", "6.5.3", "6.5.4", "6.5.5", "7.2.1", "7.2.2", "7.2.3", "7.2.4", "7.2.5", "7.2.6", "7.2.7", "7.2.9", "7.2.10", "7.2.11", "7.3.1", "8.1.1", "8.1.2", "8.2.1", "8.2.2", "8.2.3", "8.5.1", "8.5.2", "8.5.3", "8.5.4", "8.5.5", "8.5.6", "8.5.7", "8.5.8", "8.5.9", "8.6.1"]); // kontroller, der kan udrulles via CIPP-skabelon
 function scopedChecks(c) { return customerLevel(c) === 'SMB' ? checks.filter(x => SMB_CHECK_IDS.has(x.check_id)) : checks; }
 
 function syncSelectedAssessments() {
@@ -26552,7 +26576,7 @@ function renderCard(c) {
   var isOpen = openCard === c.spId;
   var activeTab = cardTabs[c.spId] || 'overview';
   var profileTags = c.profiles.map(function(p) { return '<span class="tag ' + (p.includes('E3')?'tag-e3':'tag-e5') + '">' + p + '</span>'; }).join('');
-  var typeTag = '<span class="tag ' + (c.type==='Automated'?'tag-auto':'tag-manual') + '">' + c.type + '</span>';
+  var typeTag = '<span class="tag ' + (c.type==='Automated'?'tag-auto':'tag-manual') + '">' + c.type + '</span>' + (CIPP_CHECK_IDS.has(c.check_id) ? '<span class="tag tag-cipp" title="Kan udrulles via CIPP-skabelon">CIPP</span>' : '');
   var spId = c.spId;
   var auditUIItems = (c.audit_ui||[]).map(function(s) { return '<li>' + s + '</li>'; }).join('') || '<li style="color:var(--text3)">Ingen UI-procedure</li>';
   var remItems = (c.remediation||[]).map(function(s) { return '<li>' + s + '</li>'; }).join('') || '<li style="color:var(--text3)">Ingen trin</li>';
